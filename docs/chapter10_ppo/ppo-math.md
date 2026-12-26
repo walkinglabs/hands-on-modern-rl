@@ -534,7 +534,7 @@ flowchart TD
     D --> E[计算策略比率<br/>r_t = pi_theta / pi_old]
     E --> F[计算裁剪策略损失<br/>L^CLIP]
     F --> G[计算价值损失<br/>L^VF]
-    G --> H[计算策略熵<br/>H[pi_theta]]
+    G --> H["计算策略熵<br/>H[pi_theta]"]
     H --> I[合成总损失<br/>L = L^CLIP + c1 L^VF - c2 H]
     I --> J[梯度下降更新参数<br/>theta]
     J --> K{K 轮完成?}
