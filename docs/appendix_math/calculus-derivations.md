@@ -10,12 +10,11 @@
 
 $$
 \nabla_\theta J(\theta)
-=\mathbb{E}_\pi[
-G_t\nabla_\theta\log\pi_\theta(a_t\mid s_t)
-].
+=\mathbb{E}_{\tau\sim\pi_\theta}\left[\sum_{t=0}^{T-1}
+\gamma^t G_t\nabla_\theta\log\pi_\theta(a_t\mid s_t)\right].
 $$
 
-其中 $\mathbb{E}_\pi[\cdot]$ 表示”按照策略 $\pi$ 采样时的期望值”，也就是对所有可能的状态-动作对取加权平均，权重就是策略选择每个动作的概率。推导这个公式的关键是一个简单的恒等式：
+这里 $J(\theta)=\mathbb E[G_0]$，$G_t=\sum_{k=t}^{T-1}\gamma^{k-t}r_k$。期望涵盖整条轨迹，外层 $\gamma^t$ 把第 $t$ 步的贡献折算到回合起点。先看对数导数恒等式。
 
 $$
 \nabla_\theta \log \pi_\theta(a\mid s)
@@ -32,61 +31,57 @@ $$
 \pi_\theta(a\mid s)\nabla_\theta\log\pi_\theta(a\mid s).
 $$
 
-这个变换的好处在于：直接对 $\pi_\theta$ 求梯度往往不好算，但 $\log\pi_\theta$ 的梯度通常很简单。接下来把这个技巧代入目标函数。在离散动作空间中，目标函数可以写成：
+先看一次决策怎样影响后续奖励。设初始状态分布、环境转移和奖励机制都与 $\theta$ 无关，终点价值 $V_T^\pi=0$。记 $\pi=\pi_\theta$，在第 $t$ 步对离散动作求平均，得到
 
 $$
-J(\theta)=\sum_a \pi_\theta(a\mid s)Q^\pi(s,a).
+V_t^\pi(s)=\sum_a \pi_\theta(a\mid s)Q_t^\pi(s,a).
 $$
 
-对参数求梯度时，$Q^\pi(s,a)$ 不依赖 $\theta$，只有 $\pi_\theta$ 里有 $\theta$：
+即使当前动作已经给定，后续动作仍由策略选择。因此 $Q_t^\pi$ 通常也随 $\theta$ 而变。用乘积法则求导，得到两项。
 
 $$
+\nabla_\theta V_t^\pi(s)
+=\underbrace{\sum_a \nabla_\theta\pi_\theta(a\mid s)Q_t^\pi(s,a)}_{g_t(s)}
++\sum_a\pi_\theta(a\mid s)\nabla_\theta Q_t^\pi(s,a).
+$$
+
+第一项 $g_t(s)$ 表示当前动作概率改变带来的贡献。第二项要沿着后续状态继续展开。由贝尔曼方程可得
+
+$$
+\begin{aligned}
+Q_t^\pi(s,a)&=\mathbb E[r_t+\gamma V_{t+1}^\pi(s_{t+1})\mid s_t=s,a_t=a],\\
+\nabla_\theta Q_t^\pi(s,a)&=\gamma\mathbb E[\nabla_\theta V_{t+1}^\pi(s_{t+1})\mid s_t=s,a_t=a].
+\end{aligned}
+$$
+
+代回去，对当前策略选出的动作取平均，得到一个可以逐步展开的递推式。
+
+$$
+\nabla_\theta V_t^\pi(s)
+=g_t(s)+\gamma\,\mathbb E_\pi[\nabla_\theta V_{t+1}^\pi(s_{t+1})\mid s_t=s].
+$$
+
+从初始状态开始展开，每往后一步就多乘一个 $\gamma$，直到终点的梯度为零。再对 $g_t$ 使用对数导数技巧，就得到 [Sutton 等人的策略梯度定理](https://papers.nips.cc/paper/1999/file/464d828b85b0bed98e80ade0a5c43b0f-Paper.pdf#page=6) 的有限回合形式。
+
+$$
+\begin{aligned}
 \nabla_\theta J(\theta)
-=\sum_a \nabla_\theta\pi_\theta(a\mid s)Q^\pi(s,a).
+&=\mathbb E_\pi\left[\sum_{t=0}^{T-1}\gamma^t g_t(s_t)\right]\\
+&=\mathbb E_\pi\left[\sum_{t=0}^{T-1}\gamma^t
+\nabla_\theta\log\pi_\theta(a_t\mid s_t)Q_t^\pi(s_t,a_t)\right].
+\end{aligned}
 $$
 
-把对数导数技巧代入，把 $\nabla_\theta\pi_\theta$ 替换掉：
+用两步例子检查第二项。第一步奖励为零，两个动作都到达同一状态。第二步以概率 $p$ 得 1 分，否则得 0 分。取 $\gamma=0.9$，第一步两个动作的价值都是 $0.9p$，于是 $g_0=0$。若忽略后续策略的影响，梯度就会算成零。实际 $J(p)=0.9p$，导数为 $0.9$，全部来自第二步。
+
+给定状态和动作，$G_t$ 的条件期望正是 $Q_t^\pi$，这解释了开头的回报写法。减去与当前动作无关的基线后，可以用一条轨迹的优势估计计算更新方向。
 
 $$
-\nabla_\theta J(\theta)
-=\sum_a
-\pi_\theta(a\mid s)
-\nabla_\theta\log\pi_\theta(a\mid s)
-Q^\pi(s,a).
+\widehat g=\sum_{t=0}^{T-1}\gamma^t
+\nabla_\theta\log\pi_\theta(a_t\mid s_t)\hat A_t.
 $$
 
-仔细看这个求和式：每一项都含 $\pi_\theta(a\mid s)$ 作为权重，这恰好是"按策略采样时的加权平均"——也就是期望：
-
-$$
-\nabla_\theta J(\theta)
-=
-\mathbb{E}_{a\sim\pi_\theta(\cdot\mid s)}
-[
-\nabla_\theta\log\pi_\theta(a\mid s)Q^\pi(s,a)
-].
-$$
-
-上面只考虑了单个状态。如果对所有状态做加权平均（权重 $d^\pi(s)$ 是策略 $\pi$ 下访问状态 $s$ 的频率），就得到完整的策略梯度定理：
-
-$$
-\nabla_\theta J(\theta)
-=
-\mathbb{E}_\pi[
-\nabla_\theta\log\pi_\theta(a_t\mid s_t)Q^\pi(s_t,a_t)
-].
-$$
-
-在实际算法中，$Q^\pi(s_t,a_t)$ 不容易精确知道，所以常用采样的累计回报 $G_t$ 或优势估计 $\hat{A}_t$ 来替代：
-
-$$
-\nabla_\theta J(\theta)
-\approx
-\mathbb{E}_\pi[
-\nabla_\theta\log\pi_\theta(a_t\mid s_t)\hat{A}_t
-].
-$$
-
-这就是 REINFORCE、Actor-Critic 和 PPO 这些算法背后共同的梯度结构。
+实现时把采样回报视为常量，只对动作的对数概率求导。后续策略的影响已经计入各时刻的求和。
 
 ---
 

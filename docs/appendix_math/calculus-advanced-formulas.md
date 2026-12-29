@@ -8,13 +8,13 @@
 
 ## 策略梯度定理
 
-前面我们已经看过单样本形式：
+先看第 $t$ 步的一项贡献。回报 $G_t$ 从这一步开始折扣，目标 $J=\mathbb E[G_0]$ 从回合起点折扣。
 
 $$
-\nabla_\theta J(\theta) \approx G_t\nabla_\theta\log\pi_\theta(a_t\mid s_t).
+\widehat g_t=\gamma^t G_t\nabla_\theta\log\pi_\theta(a_t\mid s_t).
 $$
 
-完整的策略梯度定理写作：
+把时间并入状态，用 $T$ 表示回合步数上限，提前终止后进入零奖励吸收状态。按状态整理上一节的求和，得到
 
 $$
 \nabla_\theta J(\theta)
@@ -23,7 +23,7 @@ $$
 
 这里每个符号的含义是：
 
-- $d^\pi(s)$ 是策略 $\pi$ 下状态 $s$ 被访问的频率（可以理解成"策略运行时，有多少时间会处在状态 $s$"）。
+- $d^\pi(s)=\sum_{t=0}^{T-1}\gamma^t\Pr_\pi(s_t=s)$ 是折扣访问量。总量 $Z=\sum_{t=0}^{T-1}\gamma^t$，归一化后 $\mu^\pi(s)=d^\pi(s)/Z$ 才是概率分布。
 - $q_\pi(s,a)$ 是动作价值函数，表示在状态 $s$ 执行动作 $a$ 后，未来能拿到多少平均回报。
 - $\nabla_\theta\pi_\theta(a\mid s)$ 是参数 $\theta$ 变化时，选择动作 $a$ 的概率如何跟着变化。
 
@@ -38,23 +38,22 @@ $$
 
 $$
 \nabla_\theta J(\theta)
-=\mathbb{E}_{s\sim d^\pi,a\sim\pi}
+=Z\,\mathbb{E}_{s\sim\mu^\pi,a\sim\pi}
 \left[q_\pi(s,a)\nabla_\theta\log\pi_\theta(a\mid s)\right].
 $$
 
 如果用采样回报 $G_t$ 估计 $q_\pi(s_t,a_t)$，就得到 REINFORCE：
 
 $$
-\nabla_\theta J(\theta)
-\approx
-G_t\nabla_\theta\log\pi_\theta(a_t\mid s_t).
+\nabla_\theta J(\theta)\approx
+\sum_{t=0}^{T-1}\gamma^t G_t\nabla_\theta\log\pi_\theta(a_t\mid s_t).
 $$
 
 如果用优势函数替代动作价值，就得到更稳定的形式：
 
 $$
 \nabla_\theta J(\theta)
-=\mathbb{E}
+=Z\,\mathbb{E}_{s\sim\mu^\pi,a\sim\pi}
 \left[A_\pi(s,a)\nabla_\theta\log\pi_\theta(a\mid s)\right].
 $$
 
@@ -184,13 +183,13 @@ $$
 
 本页汇总了 D.3 模块所有核心公式：
 
-| 公式         | 核心表达式                                                             | 用途                       |
-| ------------ | ---------------------------------------------------------------------- | -------------------------- |
-| 策略梯度定理 | $\nabla_\theta J=\mathbb{E}[\nabla\log\pi\cdot Q^\pi]$                 | 策略优化的理论基础         |
-| DQN 损失     | $L=\frac{1}{2}(Q_\theta-y_t)^2$                                        | 价值函数的训练目标         |
-| GAE          | $\hat{A}^{GAE}_t=\sum_l(\gamma\lambda)^l\delta_{t+l}$                  | 偏差-方差权衡的优势估计    |
-| PPO 裁剪     | $\min(r_t\hat{A}_t,\mathrm{clip}(r_t,1-\epsilon,1+\epsilon)\hat{A}_t)$ | 限制策略更新幅度           |
-| GRPO 组优势  | $\hat{A}_i=(r_i-\mu)/(\sigma+\epsilon)$                                | 无需 Critic 的组内相对比较 |
+| 公式         | 核心表达式                                                              | 用途                       |
+| ------------ | ----------------------------------------------------------------------- | -------------------------- |
+| 策略梯度定理 | $\nabla_\theta J=Z\,\mathbb{E}_{\mu^\pi,\pi}[\nabla\log\pi\cdot Q^\pi]$ | 策略优化的理论基础         |
+| DQN 损失     | $L=\frac{1}{2}(Q_\theta-y_t)^2$                                         | 价值函数的训练目标         |
+| GAE          | $\hat{A}^{GAE}_t=\sum_l(\gamma\lambda)^l\delta_{t+l}$                   | 偏差-方差权衡的优势估计    |
+| PPO 裁剪     | $\min(r_t\hat{A}_t,\mathrm{clip}(r_t,1-\epsilon,1+\epsilon)\hat{A}_t)$  | 限制策略更新幅度           |
+| GRPO 组优势  | $\hat{A}_i=(r_i-\mu)/(\sigma+\epsilon)$                                 | 无需 Critic 的组内相对比较 |
 
 遇到不熟悉的符号时可以回到这一页查阅。下一篇用练习题来检验对这些公式的理解。
 
