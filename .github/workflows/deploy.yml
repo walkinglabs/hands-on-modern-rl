@@ -46,6 +46,7 @@ jobs:
       - name: Build with VitePress
         run: npm run build
         env:
+          NODE_OPTIONS: --max-old-space-size=4096
           GITHUB_REPOSITORY: ${{ github.repository }}
           PUPPETEER_EXECUTABLE_PATH: ${{ steps.setup-chrome.outputs.chrome-path }}
 
