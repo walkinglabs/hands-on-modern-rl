@@ -24,6 +24,8 @@ python rule_based_reward.py
 python grpo_math_reasoning.py
 ```
 
+训练脚本会检查末次作答的完整数值。标准答案为 35 时，`35/2` 和 `35,000` 都得 0 分。答对得 0.9 分，带有步骤标记再加 0.1 分，两种情况都计入正确率。后文的方框答案示例单独用 0 和 1 演示结果验证。
+
 第二条命令需要可用的 PyTorch 设备和模型下载空间。首次学习时可以先完成奖励函数检查，再决定是否运行完整训练。
 
 ## 15.3.1 RLVR 的核心思想
@@ -143,18 +145,15 @@ flowchart TD
 RLVR 的"可验证"体现在验证器上。数学题的验证器做两件事：从模型输出中提取最终答案，然后与标准答案比较。
 
 ```python
-import re
-
 def extract_boxed_answer(text: str) -> str | None:
     """从模型输出中提取 \\boxed{...} 内的答案。
 
     模型被训练为在推理过程末尾用 \\boxed{} 标注最终答案。
     如果提取不到，返回 None（reward = 0）。
     """
-    match = re.search(r"\\boxed\{([^}]*)\}", text)
-    if match:
-        return match.group(1).strip()
-    return None
+    _, marker, tail = text.rpartition(r"\boxed{")
+    answer, end, _ = tail.partition("}")
+    return answer.strip() if marker and end and "{" not in answer else None
 
 def grade_answer(predicted: str, ground_truth: str) -> bool:
     """判断预测答案是否正确。
@@ -166,7 +165,7 @@ def grade_answer(predicted: str, ground_truth: str) -> bool:
     ground_truth = ground_truth.strip().replace(" ", "")
     if predicted == ground_truth:
         return True
-    # 尝试数值比较（处理 "22/7" vs "3.1428..." 等情况）
+    # 例如 42 与 42.0 可以按浮点数比较
     try:
         return abs(float(predicted) - float(ground_truth)) < 1e-6
     except ValueError:
