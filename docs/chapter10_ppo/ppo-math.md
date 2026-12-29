@@ -528,18 +528,18 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    A[循环开始<br/>当前策略 pi_theta] --> B[1. 收集 T 步数据]
-    B --> C[2. 用 GAE 计算<br/>优势估计 A_hat_t<br/>目标回报 V_t^targ]
-    C --> D[3. 重复 K 轮<br/>按 mini-batch 更新]
-    D --> E[计算策略比率<br/>r_t = pi_theta / pi_old]
-    E --> F[计算裁剪策略损失<br/>L^CLIP]
-    F --> G[计算价值损失<br/>L^VF]
-    G --> H[计算策略熵<br/>H[pi_theta]]
-    H --> I[合成总损失<br/>L = L^CLIP + c1 L^VF - c2 H]
-    I --> J[梯度下降更新参数<br/>theta]
-    J --> K{K 轮完成?}
+    A["循环开始<br/>当前策略 pi_theta"] --> B["1. 收集 T 步数据"]
+    B --> C["2. 用 GAE 计算<br/>优势估计 A_hat_t<br/>目标回报 V_t^targ"]
+    C --> D["3. 重复 K 轮<br/>按 mini-batch 更新"]
+    D --> E["计算策略比率<br/>r_t = pi_theta / pi_old"]
+    E --> F["计算裁剪策略损失<br/>L^CLIP"]
+    F --> G["计算价值损失<br/>L^VF"]
+    G --> H["计算策略熵<br/>H[pi_theta]"]
+    H --> I["合成总损失<br/>L = L^CLIP + c1 L^VF - c2 H"]
+    I --> J["梯度下降更新参数<br/>theta"]
+    J --> K{"K 轮完成?"}
     K -- 否 --> D
-    K -- 是 --> L[进入下一批数据<br/>旧策略记录更新为当前策略]
+    K -- 是 --> L["进入下一批数据<br/>旧策略记录更新为当前策略"]
     L -. 继续训练 .-> A
 ```
 
