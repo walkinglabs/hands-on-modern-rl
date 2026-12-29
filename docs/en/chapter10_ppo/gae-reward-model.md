@@ -229,6 +229,8 @@ For general $\gamma$, increasing only $V(s_1)$ by $\varepsilon$ adds $\gamma\var
 
 Increasing $\lambda$ often reduces bias from bootstrapping but can propagate more sampling noise to earlier steps. A single trajectory illustrates the weights. Compare multiple trajectories to assess the tradeoff. See [Section 3 of the GAE paper](https://arxiv.org/pdf/1506.02438#page=5).
 
+This example ends at a true terminal state. If a time limit cuts an episode short, keep the value of the final observation. With a reward of 1, $\gamma=0.9$, and a next value of 4, the one-step target is $1+0.9\times4=4.6$. For a true terminal state it is 1. Both boundaries stop the advantage recursion. See the [implementation for batches](../appendix_code_cheatsheet/ppo-gae).
+
 ```python
 # ==========================================
 # A minimal GAE implementation (from scratch)

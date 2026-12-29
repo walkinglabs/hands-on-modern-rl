@@ -4,6 +4,7 @@ import ast
 from pathlib import Path
 import unittest
 
+import numpy as np
 import torch
 
 
@@ -17,7 +18,7 @@ def load_function(script, name):
     function = next(
         n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name
     )
-    namespace = {"torch": torch}
+    namespace = {"torch": torch, "np": np}
     module = ast.Module(body=[function], type_ignores=[])
     exec(compile(module, str(path), "exec"), namespace)
     return namespace[name]
@@ -64,6 +65,40 @@ class AdvantageTest(unittest.TestCase):
         for advantages, targets in runs:
             torch.testing.assert_close(advantages, expected)
             torch.testing.assert_close(targets, torch.tensor([3.25, 5.0, 5.0, 5.0]))
+
+
+class TeachingRolloutTest(unittest.TestCase):
+    def test_terminal_timeout_and_rollout_tail(self):
+        script = ROOT.parent / "docs/chapter10_ppo/snippets/ppo-code-map.py"
+        collect = load_function(script, "collect_rollout")
+        gae = load_function(script, "compute_gae")
+
+        class Env:
+            transitions = iter([(False, True), (True, False), (False, False)])
+
+            def reset(self):
+                return [2.0], {}
+
+            def step(self, action):
+                terminated, truncated = next(self.transitions)
+                return [4.0], 1.0, terminated, truncated, {}
+
+        class Model:
+            def act(self, obs):
+                return torch.tensor(0), torch.tensor(0.0), obs[0]
+
+            def __call__(self, obs):
+                return None, obs[0]
+
+        batch = collect(Env(), Model(), steps=3)
+        args = [batch[key] for key in ("rewards", "values", "next_values", "dones")]
+        torch.testing.assert_close(batch["next_values"], torch.tensor([4.0, 0.0, 4.0]))
+        actual = gae(*args, gamma=0.9)
+        expected = ppo_gae([1] * 3, [2] * 3, [4, 0, 4], [True, True, False], gamma=0.9)
+        torch.testing.assert_close(actual[0], expected[0])
+        torch.testing.assert_close(actual[1], torch.tensor([4.6, 1.0, 4.6]))
+        single, _ = gae(*(arg[-1:] for arg in args))
+        torch.testing.assert_close(single, torch.zeros(1))
 
 
 if __name__ == "__main__":

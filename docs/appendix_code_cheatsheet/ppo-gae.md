@@ -14,16 +14,21 @@ PPO 是大模型 RL 面试中考查频率最高的算法。面试官通常要求
 - `advantage_t`：累积优势 $\hat{A}_t$，从后往前递推
 - `gamma`（$\gamma$）：折扣因子，控制目光远近
 - `lambda`（$\lambda$）：偏差-方差权衡参数，$\lambda=0$ 退化为 TD(0)，$\lambda=1$ 退化为 Monte-Carlo
-- `done_t`：episode 结束标志，截断跨 episode 的递推
+- `terminated_t` 标志真正的终止，此时才将下一状态的价值置零。
+- `done_t`（$d_t$）包括真正终止和时间截断，两者都要切断跨回合的优势递推。
+
+先用 `step` 返回的观测计算 `next_values[t]`，再重置环境。若批次收满时回合还在继续，保留最后一步的下一状态价值，并从零开始倒推后续优势。
 
 ### 一句话记忆
 
-> **从后往前扫：$\hat{A}_t = \delta_t + \gamma\lambda \hat{A}_{t+1}$。**
+> **从后往前扫：$\hat{A}_t = \delta_t + \gamma\lambda(1-d_t)\hat{A}_{t+1}$。**
 
 ### 伪代码
 
 ```
-delta_t     = reward_t + gamma * value_{t+1} * (1 - done_t) - value_t
+done_t      = terminated_t or truncated_t
+next_value  = 0 if terminated_t else V(next_obs_t)
+delta_t     = reward_t + gamma * next_value - value_t
 advantage_t = delta_t + gamma * lambda * (1 - done_t) * advantage_{t+1}
 return_t    = advantage_t + value_t
 ```
@@ -35,10 +40,10 @@ $\lambda = 0$ 只看单步 TD（方差低、偏差高）；$\lambda = 1$ 累加�
 ```python
 import numpy as np
 
-def compute_gae(rewards, values, dones, gamma=0.99, lam=0.95):
+def compute_gae(rewards, values, next_values, dones, gamma=0.99, lam=0.95):
     """
     rewards: [T]
-    values:  [T+1]  (最后一个为 bootstrap value)
+    values, next_values: [T]
     dones:   [T]
     """
     T = len(rewards)
@@ -46,11 +51,11 @@ def compute_gae(rewards, values, dones, gamma=0.99, lam=0.95):
     last_adv = 0.0
 
     for t in reversed(range(T)):
-        delta = rewards[t] + gamma * values[t + 1] * (1 - dones[t]) - values[t]
-        last_adv = delta + gamma * lam * (1 - dones[t]) * last_adv
+        delta = rewards[t] + gamma * next_values[t] - values[t]
+        last_adv = delta + gamma * lam * (not dones[t]) * last_adv
         advantages[t] = last_adv
 
-    returns = advantages + values[:T]
+    returns = advantages + values
     return advantages, returns
 ```
 
@@ -59,22 +64,22 @@ def compute_gae(rewards, values, dones, gamma=0.99, lam=0.95):
 ```python
 import torch
 
-def compute_gae(rewards, values, dones, gamma=0.99, lam=0.95):
+def compute_gae(rewards, values, next_values, dones, gamma=0.99, lam=0.95):
     """
     rewards: [B, T]
-    values:  [B, T+1]
+    values, next_values: [B, T]
     dones:   [B, T]
     """
     B, T = rewards.shape
     advantages = torch.zeros_like(rewards)
-    last_adv = torch.zeros(B)
+    last_adv = rewards.new_zeros(B)
 
     for t in reversed(range(T)):
-        delta = rewards[:, t] + gamma * values[:, t + 1] * (1 - dones[:, t]) - values[:, t]
-        last_adv = delta + gamma * lam * (1 - dones[:, t]) * last_adv
+        delta = rewards[:, t] + gamma * next_values[:, t] - values[:, t]
+        last_adv = delta + gamma * lam * (~dones[:, t].bool()) * last_adv
         advantages[:, t] = last_adv
 
-    returns = advantages + values[:, :T]
+    returns = advantages + values
     return advantages, returns
 ```
 
@@ -208,5 +213,5 @@ entropy 前加负号：最大化 entropy 等价于在 loss 里减去它。
 | advantage 没归一化 | 工程中 advantage 通常做 batch 内归一化（mean 0, std 1）                           |
 | GAE 方向           | 必须从后往前算（最后一个时步开始）                                                |
 | GAE 的 done mask   | `done=1` 时截断递推：`gamma * lambda * (1-done) * next_adv`                       |
-| value 的 bootstrap | `values` 长度是 T+1，最后一个位置是 bootstrap value                               |
+| value 的 bootstrap | `next_values[t]` 取重置前的状态价值，真正终止时才置零                             |
 | entropy 符号       | `- ent_coeff * entropy`（entropy 为正，加负号让 loss 减小 = 鼓励高熵）            |

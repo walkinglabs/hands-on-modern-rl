@@ -26,10 +26,10 @@ const codePre = ref(null)
 const segments = [
   { id: 'A', label: '策略与价值计算', range: [21, 27] },
   { id: 'B', label: '动作采样', range: [29, 42] },
-  { id: 'C', label: '经验收集', range: [45, 74] },
-  { id: 'D', label: '优势估计', range: [77, 92] },
-  { id: 'E', label: '损失计算', range: [95, 137] },
-  { id: 'F', label: '训练循环', range: [140, 149] }
+  { id: 'C', label: '经验收集', range: [45, 81] },
+  { id: 'D', label: '优势估计', range: [84, 98] },
+  { id: 'E', label: '损失计算', range: [101, 143] },
+  { id: 'F', label: '训练循环', range: [146, 157] }
 ]
 
 const focusMap = {
@@ -38,14 +38,14 @@ const focusMap = {
     active: ['A', 'B', 'C', 'D', 'E', 'F'],
     compactRanges: [
       [21, 42],
-      [77, 92],
-      [96, 101],
-      [114, 137],
-      [140, 149]
+      [84, 98],
+      [102, 107],
+      [120, 143],
+      [146, 157]
     ],
     highlight: [
-      25, 26, 32, 33, 34, 35, 86, 87, 90, 91, 97, 98, 99, 100, 130, 131, 132,
-      133, 135, 136, 137, 146, 147, 148, 149
+      25, 26, 32, 33, 34, 35, 91, 92, 93, 94, 96, 97, 103, 104, 105, 106, 136,
+      137, 138, 139, 141, 142, 143, 152, 153, 154, 157
     ]
   },
   dist: {
@@ -58,46 +58,46 @@ const focusMap = {
     title: '优势估计 advantages 与 value_loss',
     active: ['D', 'E'],
     compactRanges: [
-      [77, 92],
-      [108, 110]
+      [84, 98],
+      [114, 116]
     ],
-    highlight: [86, 87, 90, 91, 108, 109, 110]
+    highlight: [91, 92, 93, 94, 96, 97, 114, 115, 116]
   },
   oldLogprobs: {
     title: '旧策略概率 old_logprobs',
     active: ['C'],
-    compactRanges: [[45, 74]],
-    highlight: [52, 53, 62, 72]
+    compactRanges: [[45, 81]],
+    highlight: [53, 54, 68, 79]
   },
   ratio: {
     title: '策略比率 ratio',
     active: ['E'],
-    compactRanges: [[95, 101]],
-    highlight: [97, 98]
+    compactRanges: [[101, 107]],
+    highlight: [103, 104]
   },
   surr1: {
     title: '未裁剪代理目标 surr1',
     active: ['E'],
-    compactRanges: [[95, 101]],
-    highlight: [98]
+    compactRanges: [[101, 107]],
+    highlight: [104]
   },
   clip: {
     title: 'PPO-Clip 更新核心',
     active: ['E'],
-    compactRanges: [[95, 101]],
-    highlight: [97, 98, 99, 100]
+    compactRanges: [[101, 107]],
+    highlight: [103, 104, 105, 106]
   },
   loss: {
     title: '总 loss 与反向传播',
     active: ['E'],
-    compactRanges: [[128, 137]],
-    highlight: [130, 131, 132, 133, 135, 136, 137]
+    compactRanges: [[134, 143]],
+    highlight: [136, 137, 138, 139, 141, 142, 143]
   },
   train: {
     title: 'PPO 训练循环',
     active: ['F'],
-    compactRanges: [[140, 149]],
-    highlight: [146, 147, 148, 149]
+    compactRanges: [[146, 157]],
+    highlight: [152, 153, 154, 157]
   }
 }
 
