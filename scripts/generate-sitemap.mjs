@@ -93,17 +93,15 @@ export function scanMarkdownFiles(dir, basePath = '') {
   return files
 }
 
-function toPageUrl(relativePath) {
+export function toPageUrl(relativePath) {
   const siteUrl = getSiteUrl()
-  let pagePath = relativePath.replace(/\\/g, '/').replace(/\.md$/, '')
+  // With clean URLs, topic.md is served at /topic and topic/index.md at /topic/.
+  const route = relativePath
+    .replace(/\\/g, '/')
+    .replace(/(^|\/)index\.md$/, '$1')
+    .replace(/\.md$/, '')
 
-  if (pagePath === 'index') {
-    pagePath = ''
-  } else if (pagePath.endsWith('/index')) {
-    pagePath = pagePath.slice(0, -6)
-  }
-
-  return `${siteUrl}${pagePath ? `/${pagePath}/` : '/'}`
+  return `${siteUrl}/${route}`
 }
 
 function getLastModified(relativePath) {
