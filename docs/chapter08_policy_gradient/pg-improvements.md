@@ -1,6 +1,6 @@
 # 6.2 策略梯度改进方法
 
-6.4 节的 CartPole 实验会展示 REINFORCE 高方差的直接后果：训练曲线抖动剧烈，策略被运气牵着走。本节回答一个关键问题：**能不能在不改变梯度方向的前提下，降低 $G_t$ 的方差？**
+6.4 节的 CartPole 实验会展示 REINFORCE 高方差的直接后果：训练曲线抖动剧烈，策略被运气牵着走。本节回答一个关键问题：**能不能在保持期望梯度不变的前提下，降低梯度估计的方差？**
 
 答案是肯定的。策略梯度定理有一个重要性质：梯度估计中可以减去一个不依赖于动作的基线。
 
@@ -90,9 +90,7 @@ values = value_net(states_t)
 value_loss = nn.MSELoss()(values, returns_t)  # 用 G_t 作为训练目标
 
 # 用优势更新策略
-with torch.no_grad():
-    values_pred = value_net(states_t)
-advantages = returns_t - values_pred  # Â_t = G_t - V(s_t)
+advantages = returns_t - values.detach()  # Â_t = G_t - V(s_t)
 policy_loss = -(log_probs * advantages).mean()
 ```
 

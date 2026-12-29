@@ -25,14 +25,15 @@ python code/chapter05_policy_gradient/reinforce_with_baseline.py
 | Vanilla REINFORCE          | $G_t$          | 无            | 只看这一回合之后实际拿了多少分       |
 | REINFORCE + Value Baseline | $G_t - V(s_t)$ | Value Network | 看实际结果比当前状态的平均预期好多少 |
 
-两个版本使用同一个 CartPole 环境和同一种策略网络。区别只在更新权重：原始版本用完整回报 $G_t$；Value Baseline 版本先训练一个价值网络估计 $V(s_t)$，再用优势 $G_t - V(s_t)$ 更新策略。
+两次训练都从随机种子 0 开始，使用相同的初始策略。原始版本用 $G_t$ 更新。带基线的版本在学习本回合数据之前，先记下价值网络的预测，再用 $G_t-V(s_t)$ 更新策略。
 
-脚本结束后会生成两张图：
+脚本会生成两张图和一份数据表。
 
-| 输出文件                                            | 说明                       |
-| --------------------------------------------------- | -------------------------- |
-| `output/reinforce_baseline_reward_comparison.png`   | 两种方法的回合奖励曲线     |
-| `output/reinforce_baseline_variance_comparison.png` | 两种方法的梯度估计方差曲线 |
+| 输出文件                                            | 说明                         |
+| --------------------------------------------------- | ---------------------------- |
+| `output/reinforce_baseline_reward_comparison.png`   | 两种方法的回合奖励曲线       |
+| `output/reinforce_baseline_variance_comparison.png` | 固定策略下配对测得的梯度方差 |
+| `output/reinforce_gradient_variance.csv`            | 各检查点的两组测量值         |
 
 如果希望同时导出回放 GIF：
 
@@ -48,9 +49,9 @@ python code/chapter05_policy_gradient/render_cartpole_baseline.py \
 
 图中浅色线是单个 episode 的原始回报，深色线是滑动平均。
 
-这次运行中，原始 REINFORCE 的最后 50 回合平均回报约为 `95.1`——它确实在学习，但过程比较慢，中途还有明显回落。加入价值基线后，最后 50 回合平均回报约为 `493.0`，已经非常接近 CartPole 的 `500` 步上限。
+这次运行中，原始 REINFORCE 的最后 50 回合平均回报约为 `95.1`——它确实在学习，但过程比较慢，中途还有明显回落。加入价值基线后，最后 50 回合平均回报约为 `482.1`，已经非常接近 CartPole 的 `500` 步上限。
 
-这个差异说明：价值基线不是一个装饰性的数学项。在同一个任务中，它能让策略更快进入"基本能立住杆子"的区域，并减少训练后期突然退步的概率。
+在这次训练中，带基线的策略更早接近回报上限。要判断这种差异在多大程度上可以复现，还需要用多个随机种子重复实验。
 
 ## 6.6.3 看回放
 
@@ -62,19 +63,19 @@ python code/chapter05_policy_gradient/render_cartpole_baseline.py \
 ![Vanilla REINFORCE 训练后的 CartPole 回放：策略已经学到一部分平衡动作，但仍会逐渐失稳。](./images/cartpole-vanilla-reinforce.gif)
 
 **REINFORCE + Value Baseline：更稳定地把杆子拉回中心附近。**
-这次渲染回报为 `355`。动作修正明显更连贯，杆子偏离时更容易被拉回来。
+这次确定性回放坚持了 `500` 步，达到环境的时间上限。回放只展示一次起始状态下的表现。
 
 ![REINFORCE + Value Baseline 训练后的 CartPole 回放：策略能更稳定地修正杆子角度。](./images/cartpole-reinforce-baseline.gif)
 
-## 6.6.4 看方差曲线
+## 6.6.4 在固定策略下测量梯度方差
 
-奖励曲线用于判断策略表现是否改善，方差曲线用于检查价值基线是否减小梯度波动。
+如果策略一直在变，相邻回合的差异可能来自策略本身。我们在带基线的训练中每隔 100 回合暂停一次，固定策略和价值网络，另外采样 128 条轨迹。每条轨迹都算两次梯度，一次用 $G_t$，另一次用 $G_t-V(s_t)$。测量使用独立的随机数序列，期间两张网络都不更新。
 
-![CartPole 上原始 REINFORCE 与 REINFORCE + Value Baseline 的梯度估计方差对比。Value Baseline 把回报变成优势后，梯度信号更集中。](./images/reinforce-baseline-cartpole-variance.png)
+![固定六个训练阶段的策略，分别比较使用回报和减去价值基线后的梯度方差。](./images/reinforce-baseline-cartpole-variance.png)
 
-这张图画的是滑动窗口中的梯度估计方差。数值越大，说明不同 episode 给出的更新方向差异越大；数值越小，说明策略每次更新更一致。
+图中每根柱子是所有策略参数的梯度样本方差之和。[上一节](./baseline-experiment)给出了计算过程。
 
-这次运行中，原始 REINFORCE 的梯度估计方差约为 `100.41`，Value Baseline 版本约为 `38.27`。Value Baseline 把方差降到了原来的约 `38.1%`。这和奖励曲线中的现象对应起来：更新信号更稳，策略就更容易持续朝着"让杆子站住"的方向移动。
+刚初始化时，两种权重得到的方差之和分别为 `9.85` 和 `9.87`，基线还没有带来改善。第 500 回合固定同一策略后，直接用回报得到 `135.27`，减去价值基线后为 `10.64`，约为前者的 `7.9%`。比较时要看同一检查点的两根柱子，各检查点的策略已经不同。
 
 ## 6.6.5 代码里到底改了什么
 
@@ -98,16 +99,13 @@ value_loss = nn.MSELoss()(values, returns_t)
 价值网络学习的是：从状态 $s_t$ 出发，通常能拿多少分。然后策略网络不再直接使用 $G_t$，而是使用优势：
 
 ```python
-with torch.no_grad():
-    values_pred = value_net(states_t)
-
-advantages = returns_t - values_pred
+advantages = returns_t - values.detach()
 policy_loss = -(log_probs * advantages).mean()
 ```
 
 如果 `advantages` 为正，说明这一步之后比预期更好，对应动作应该更常出现；如果为负，说明这一步之后比预期更差，对应动作应该减少。
 
-价值基线不依赖当前动作本身，因此不会改变策略梯度的期望方向。它改变的是估计的噪声大小——这就是"降方差"的含义。
+这里的 `values` 来自本次价值网络更新前的前向计算。`detach()` 切断策略损失到价值网络的梯度。若先拟合本回合再重新预测，基线就可能通过本次回报依赖当前动作。第 6.2 节的期望不变结论适用于按回合求和的估计量。这里按步取平均，回合长度也受动作影响，因此我们单独测量实际更新的方差。
 
 ## 6.6.6 回到画面中理解
 

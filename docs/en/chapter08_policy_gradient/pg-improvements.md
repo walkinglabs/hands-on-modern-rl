@@ -3,9 +3,10 @@ title: 6.2 Variance Reduction and Baselines
 ---
 
 # 6.2 Policy Gradient Improvements
+
 The CartPole experiment in Section 6.4 will show the most direct symptom of high variance in REINFORCE: the learning curve shakes violently, and the policy gets dragged around by luck. This section answers a key question:
 
-**Can we reduce the variance of $G_t$ without changing the direction of the gradient in expectation?**
+**Can we reduce the variance of the gradient estimate while preserving its expectation?**
 
 Yes. The policy gradient theorem has an important property: in the gradient estimator, we are allowed to subtract a _baseline_ that does not depend on the action.
 
@@ -95,9 +96,7 @@ values = value_net(states_t)
 value_loss = nn.MSELoss()(values, returns_t)  # Use G_t as the training target
 
 # Update the policy using the advantage
-with torch.no_grad():
-    values_pred = value_net(states_t)
-advantages = returns_t - values_pred  # Â_t = G_t - V(s_t)
+advantages = returns_t - values.detach()  # Â_t = G_t - V(s_t)
 policy_loss = -(log_probs * advantages).mean()
 ```
 

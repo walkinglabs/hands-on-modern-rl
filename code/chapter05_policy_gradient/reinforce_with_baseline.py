@@ -19,6 +19,7 @@ How to run:
     python reinforce_with_baseline.py
 """
 
+import csv
 import os
 import random
 import torch
@@ -28,14 +29,8 @@ import numpy as np
 import gymnasium as gym
 import matplotlib.pyplot as plt
 
-# Create the output directory
-os.makedirs("output", exist_ok=True)
 SEED = 0
-
-# Configure Chinese fonts
-plt.rcParams['font.sans-serif'] = ['Arial Unicode MS', 'SimHei']
-plt.rcParams['axes.unicode_minus'] = False
-
+PROBE_EPISODES = 128
 
 # ==========================================
 # Part 1: Network architecture definitions
@@ -100,11 +95,11 @@ def compute_returns(rewards, gamma=0.99):
     Returns:
         returns: list of discounted cumulative returns
     """
-    returns = []
-    G = 0
-    for reward in reversed(rewards):
-        G = reward + gamma * G
-        returns.insert(0, G)
+    returns = [0.0] * len(rewards)
+    G = 0.0
+    for t in reversed(range(len(rewards))):
+        G = rewards[t] + gamma * G
+        returns[t] = G
     return returns
 
 
@@ -143,22 +138,30 @@ def collect_episode(policy, env):
     return states, actions, rewards, episode_reward
 
 
+def policy_loss(policy, states, actions, weights):
+    """The same per-episode mean loss is used for training and measurement."""
+    probs = policy(states)
+    action_probs = probs.gather(1, actions.unsqueeze(1)).squeeze(1)
+    log_probs = torch.log(action_probs + 1e-8)
+    return -(log_probs * weights.detach()).mean()
+
+
 # ==========================================
 # Part 4: Vanilla REINFORCE training
 # ==========================================
-def train_vanilla_reinforce(num_episodes=500, gamma=0.99, lr=1e-3):
+def train_vanilla_reinforce(num_episodes=500, gamma=0.99, lr=1e-3, seed=SEED):
     """
-    Vanilla REINFORCE (no baseline)
+    Vanilla REINFORCE (no baseline). Return episode rewards and the trained policy.
 
-    Loss = -sum log pi(a_t|s_t) * G_t
+    Loss = -mean_t [log pi(a_t|s_t) * G_t]
     Uses the discounted cumulative return G_t directly as the weight
     """
-    random.seed(SEED)
-    np.random.seed(SEED)
-    torch.manual_seed(SEED)
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
 
     env = gym.make("CartPole-v1")
-    env.reset(seed=SEED)
+    env.reset(seed=seed)
     policy = PolicyNetwork(
         state_dim=env.observation_space.shape[0],
         action_dim=env.action_space.n,
@@ -166,7 +169,6 @@ def train_vanilla_reinforce(num_episodes=500, gamma=0.99, lr=1e-3):
     optimizer = optim.Adam(policy.parameters(), lr=lr)
 
     episode_rewards = []
-    gradient_estimates = []  # Record gradient estimates for measuring variance
 
     for episode in range(num_episodes):
         # Collect a trajectory
@@ -180,18 +182,7 @@ def train_vanilla_reinforce(num_episodes=500, gamma=0.99, lr=1e-3):
         actions_t = torch.LongTensor(actions)
         returns_t = torch.FloatTensor(returns)
 
-        # Forward pass
-        probs = policy(states_t)
-        action_probs = probs.gather(1, actions_t.unsqueeze(1)).squeeze(1)
-        log_probs = torch.log(action_probs + 1e-8)
-
-        # Policy gradient loss
-        loss = -(log_probs * returns_t).mean()
-
-        # Record the gradient estimate (used for subsequent variance calculation)
-        with torch.no_grad():
-            grad_estimate = (log_probs * returns_t).mean().item()
-            gradient_estimates.append(grad_estimate)
+        loss = policy_loss(policy, states_t, actions_t, returns_t)
 
         # Update
         optimizer.zero_grad()
@@ -205,15 +196,17 @@ def train_vanilla_reinforce(num_episodes=500, gamma=0.99, lr=1e-3):
             print(f"  [Vanilla] Episode {episode+1:4d} | Last-50 avg: {avg:6.1f}")
 
     env.close()
-    return episode_rewards, gradient_estimates
+    return episode_rewards, policy
 
 
 # ==========================================
 # Part 5: REINFORCE with Baseline training
 # ==========================================
-def train_reinforce_with_baseline(num_episodes=500, gamma=0.99, lr=1e-3):
+def train_reinforce_with_baseline(
+    num_episodes=500, gamma=0.99, lr=1e-3, seed=SEED, on_checkpoint=None
+):
     """
-    REINFORCE + value baseline
+    REINFORCE + value baseline. Return episode rewards and the trained policy.
 
     Sample advantage: A_hat_t = G_t - V(s_t)
     Policy loss: -mean_t [log pi(a_t|s_t) * A_hat_t]
@@ -223,26 +216,28 @@ def train_reinforce_with_baseline(num_episodes=500, gamma=0.99, lr=1e-3):
         - The policy network learns "which actions are better" (relative to the baseline)
         - The value network learns "how many points this state is worth on average" (the baseline)
     """
-    baseline_seed = SEED + 100
-    random.seed(baseline_seed)
-    np.random.seed(baseline_seed)
-    torch.manual_seed(baseline_seed)
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
 
     env = gym.make("CartPole-v1")
-    env.reset(seed=baseline_seed)
+    env.reset(seed=seed)
     state_dim = env.observation_space.shape[0]
     action_dim = env.action_space.n
 
     # Initialize the policy network and value network
     policy = PolicyNetwork(state_dim=state_dim, action_dim=action_dim)
-    value_net = ValueNetwork(state_dim=state_dim)
+    # Keep the actor's initial weights and action RNG aligned with the vanilla run.
+    with torch.random.fork_rng(devices=[]):
+        value_net = ValueNetwork(state_dim=state_dim)
 
     # Each network gets its own optimizer
     policy_optimizer = optim.Adam(policy.parameters(), lr=lr)
     value_optimizer = optim.Adam(value_net.parameters(), lr=lr)
 
     episode_rewards = []
-    gradient_estimates = []  # Record gradient estimates
+    if on_checkpoint is not None:
+        on_checkpoint(0, policy, value_net)
 
     for episode in range(num_episodes):
         # Collect a trajectory
@@ -256,39 +251,22 @@ def train_reinforce_with_baseline(num_episodes=500, gamma=0.99, lr=1e-3):
         actions_t = torch.LongTensor(actions)
         returns_t = torch.FloatTensor(returns)
 
-        # ========== Update the value network (Critic) ==========
-        # The value network's goal: accurately predict V(s) ~= G_t
+        # Use the critic's prediction from BEFORE fitting this trajectory.
         values = value_net(states_t)
+        advantages = returns_t - values.detach()
         value_loss = nn.MSELoss()(values, returns_t)
 
         value_optimizer.zero_grad()
         value_loss.backward()
         value_optimizer.step()
 
-        # ========== Compute the advantage function ==========
-        # Advantage = actual return - baseline prediction
-        # A > 0 means "better than expected" -> increase that action's probability
-        # A < 0 means "worse than expected" -> decrease that action's probability
-        with torch.no_grad():
-            values_pred = value_net(states_t)
-        advantages = returns_t - values_pred
-
-        # ========== Update the policy network (Actor) ==========
-        probs = policy(states_t)
-        action_probs = probs.gather(1, actions_t.unsqueeze(1)).squeeze(1)
-        log_probs = torch.log(action_probs + 1e-8)
-
-        # Policy gradient loss: use the advantage function in place of the raw return
-        policy_loss = -(log_probs * advantages).mean()
-
-        # Record the gradient estimate (using the advantage in place of the return)
-        with torch.no_grad():
-            grad_estimate = (log_probs * advantages).mean().item()
-            gradient_estimates.append(grad_estimate)
-
+        loss = policy_loss(policy, states_t, actions_t, advantages)
         policy_optimizer.zero_grad()
-        policy_loss.backward()
+        loss.backward()
         policy_optimizer.step()
+
+        if on_checkpoint is not None and (episode + 1) % 100 == 0:
+            on_checkpoint(episode + 1, policy, value_net)
 
         episode_rewards.append(episode_reward)
 
@@ -297,165 +275,116 @@ def train_reinforce_with_baseline(num_episodes=500, gamma=0.99, lr=1e-3):
             print(f"  [Value Baseline] Episode {episode+1:4d} | Last-50 avg: {avg:6.1f}")
 
     env.close()
-    return episode_rewards, gradient_estimates
+    return episode_rewards, policy
 
 
 # ==========================================
-# Part 6: Comparison experiment main function
+# Part 6: Paired gradient estimates at a fixed policy
 # ==========================================
+def episode_gradient(policy, states, actions, weights):
+    """One ascent direction, flattened across all actor parameters."""
+    objective = -policy_loss(policy, states, actions, weights)
+    grads = torch.autograd.grad(objective, tuple(policy.parameters()))
+    return torch.cat([g.flatten() for g in grads])
+
+
+def variance_trace(gradients):
+    """Sum the sample variances of the coordinates of [episodes, parameters]."""
+    if len(gradients) < 2:
+        raise ValueError("Gradient variance needs at least two episodes")
+    return torch.stack(gradients).double().var(dim=0, unbiased=True).sum().item()
+
+
+def measure_gradient_variance(policy, value_net, gamma, seed, episodes=PROBE_EPISODES):
+    """Evaluate both estimators on each fresh trajectory without updating either net."""
+    with torch.random.fork_rng(devices=[]), gym.make("CartPole-v1") as env:
+        # This CPU-only probe must not advance training's sampling stream.
+        torch.random.default_generator.manual_seed(seed)
+        env.reset(seed=seed)
+        raw_grads, centered_grads = [], []
+        for _ in range(episodes):
+            states, actions, rewards, _ = collect_episode(policy, env)
+            states = torch.as_tensor(np.array(states), dtype=torch.float32)
+            actions = torch.as_tensor(actions, dtype=torch.long)
+            returns = torch.tensor(compute_returns(rewards, gamma), dtype=torch.float32)
+            with torch.no_grad():
+                advantages = returns - value_net(states)
+            raw_grads.append(episode_gradient(policy, states, actions, returns))
+            centered_grads.append(episode_gradient(policy, states, actions, advantages))
+
+    return variance_trace(raw_grads), variance_trace(centered_grads)
+
+
 def run_comparison():
-    """
-    Run the comparison experiment: Vanilla REINFORCE vs REINFORCE + Value Baseline
-
-    Compares along two dimensions:
-        1. Learning speed and final performance (reward curve)
-        2. Variance of the gradient estimate (lower variance = more stable training)
-    """
     num_episodes = 500
     gamma = 0.99
     lr = 1e-3
+    measurements = []
 
-    print("=" * 60)
-    print("  REINFORCE variance reduction comparison experiment")
-    print("=" * 60)
-    print(f"  Training episodes: {num_episodes}")
-    print(f"  Discount factor gamma: {gamma}")
-    print(f"  Learning rate: {lr}")
-    print("=" * 60)
+    def probe(episode, policy, value_net):
+        raw, centered = measure_gradient_variance(policy, value_net, gamma, 10000 + episode)
+        measurements.append((episode, raw, centered))
+        print(f"Episode {episode:3d} | gradient variance trace, raw {raw:.6f}, centered {centered:.6f}")
 
-    # ---------- Experiment 1: Vanilla REINFORCE ----------
-    print("\n[Experiment 1] Training Vanilla REINFORCE (no baseline)...")
-    vanilla_rewards, vanilla_grads = train_vanilla_reinforce(
-        num_episodes=num_episodes, gamma=gamma, lr=lr
+    vanilla_rewards, _ = train_vanilla_reinforce(num_episodes, gamma, lr)
+    baseline_rewards, _ = train_reinforce_with_baseline(
+        num_episodes, gamma, lr, on_checkpoint=probe
     )
+    print(f"Vanilla last-50 mean reward: {np.mean(vanilla_rewards[-50:]):.2f}")
+    print(f"Value baseline last-50 mean reward: {np.mean(baseline_rewards[-50:]):.2f}")
 
-    # ---------- Experiment 2: REINFORCE + Value Baseline ----------
-    print("\n[Experiment 2] Training REINFORCE + Value Baseline...")
-    baseline_rewards, baseline_grads = train_reinforce_with_baseline(
-        num_episodes=num_episodes, gamma=gamma, lr=lr
-    )
-
-    # ---------- Variance statistics comparison ----------
-    print("\n" + "=" * 60)
-    print("  Variance comparison statistics")
-    print("=" * 60)
-
-    vanilla_grad_var = np.var(vanilla_grads)
-    baseline_grad_var = np.var(baseline_grads)
-
-    print(f"  Vanilla REINFORCE gradient estimate variance: {vanilla_grad_var:.6f}")
-    print(f"  REINFORCE+Value Baseline gradient estimate variance: {baseline_grad_var:.6f}")
-
-    if vanilla_grad_var > 0:
-        ratio = vanilla_grad_var / max(baseline_grad_var, 1e-10)
-        print(f"  Variance ratio (Vanilla/Value Baseline): {ratio:.2f}x")
-        print(f"  Value Baseline reduces variance to {1/ratio*100:.1f}% of the original")
-
-    print(f"\n  Vanilla REINFORCE last-50-episode avg: {np.mean(vanilla_rewards[-50:]):.1f}")
-    print(f"  REINFORCE+Value Baseline last-50-episode avg: {np.mean(baseline_rewards[-50:]):.1f}")
-    print("=" * 60)
-
-    # ---------- Comparison plot 1: reward curve ----------
-    plot_reward_comparison(vanilla_rewards, baseline_rewards, window=50)
-
-    # ---------- Comparison plot 2: variance comparison ----------
-    plot_variance_comparison(vanilla_grads, baseline_grads, window=50)
+    os.makedirs("output", exist_ok=True)
+    with open("output/reinforce_gradient_variance.csv", "w", newline="") as out:
+        writer = csv.writer(out)
+        writer.writerow(["training_episode", "raw_trace", "baseline_trace"])
+        writer.writerows(measurements)
+    plot_reward_comparison(vanilla_rewards, baseline_rewards)
+    plot_variance_comparison(measurements)
+    if plt.get_backend().lower() != "agg":
+        plt.show()
 
 
 # ==========================================
-# Part 7: Plot the reward comparison curve
+# Part 7: Reward curves and paired measurements
 # ==========================================
+COLORS = ("#2C61A4", "#B54818")
+
+
 def plot_reward_comparison(vanilla_rewards, baseline_rewards, window=50):
-    """
-    Plot the reward curve comparison between the two experiments
-
-    Includes both raw curves and moving-average curves, visually showing:
-        - Whether the Value Baseline version converges faster
-        - Whether the Value Baseline version is more stable (less fluctuation)
-    """
-    fig, ax = plt.subplots(figsize=(10, 5))
-
-    # Vanilla REINFORCE
-    ax.plot(vanilla_rewards, alpha=0.2, color='steelblue')
-    vanilla_avg = [np.mean(vanilla_rewards[max(0, i-window+1):i+1])
-                   for i in range(len(vanilla_rewards))]
-    ax.plot(vanilla_avg, color='steelblue', linewidth=2.0,
-            label='Vanilla REINFORCE')
-
-    # REINFORCE + Value Baseline
-    ax.plot(baseline_rewards, alpha=0.2, color='crimson')
-    baseline_avg = [np.mean(baseline_rewards[max(0, i-window+1):i+1])
-                    for i in range(len(baseline_rewards))]
-    ax.plot(baseline_avg, color='crimson', linewidth=2.0,
-            label='REINFORCE + Value Baseline')
-
-    ax.set_xlabel('Training episode', fontsize=12)
-    ax.set_ylabel('Episode reward', fontsize=12)
-    ax.set_title('REINFORCE reward curve comparison (Vanilla vs Value Baseline)', fontsize=14)
-    ax.legend(fontsize=11)
-    ax.grid(True, alpha=0.3)
-
-    plt.tight_layout()
-    plt.savefig('output/reinforce_baseline_reward_comparison.png', dpi=150, bbox_inches='tight')
-    print("  Reward comparison plot saved to output/reinforce_baseline_reward_comparison.png")
-    plt.show()
+    fig, ax = plt.subplots(figsize=(9, 4.6), layout="constrained")
+    for rewards, color, label in zip(
+        [vanilla_rewards, baseline_rewards], COLORS, ["Vanilla REINFORCE", "Value baseline"]
+    ):
+        x = np.arange(1, len(rewards) + 1)
+        ax.plot(x, rewards, color=color, alpha=0.18, linewidth=0.9)
+        smooth = np.convolve(rewards, np.ones(window) / window, mode="valid")
+        ax.plot(x[window - 1:], smooth, color=color, label=label, linewidth=2.3)
+    ax.set(title=f"CartPole training returns  ·  {window}-episode moving average",
+           xlabel="Training episode", ylabel="Episode return", ylim=(0, 525))
+    ax.legend(loc="upper left")
+    ax.grid(axis="y", alpha=0.25)
+    fig.savefig("output/reinforce_baseline_reward_comparison.png", dpi=170)
 
 
-# ==========================================
-# Part 8: Plot the variance comparison chart
-# ==========================================
-def plot_variance_comparison(vanilla_grads, baseline_grads, window=50):
-    """
-    Plot the moving-window comparison of gradient estimate variance
-
-    This chart is the core of the experiment: it shows how the Value Baseline
-    reduces the variance of the policy gradient. Lower variance means more
-    stable training and more reliable convergence.
-    """
-    fig, ax = plt.subplots(figsize=(10, 5))
-
-    # Compute the moving-window variance
-    def moving_variance(data, w):
-        variances = []
-        for i in range(len(data)):
-            start = max(0, i - w + 1)
-            variances.append(np.var(data[start:i + 1]))
-        return variances
-
-    vanilla_var = moving_variance(vanilla_grads, window)
-    baseline_var = moving_variance(baseline_grads, window)
-
-    ax.plot(vanilla_var, color='steelblue', linewidth=1.5, alpha=0.8,
-            label='Vanilla REINFORCE')
-    ax.plot(baseline_var, color='crimson', linewidth=1.5, alpha=0.8,
-            label='REINFORCE + Value Baseline')
-
-    ax.set_xlabel('Training episode', fontsize=12)
-    ax.set_ylabel(f'Gradient estimate variance (window={window})', fontsize=12)
-    ax.set_title('Policy gradient variance comparison -- variance reduction from Value Baseline', fontsize=14)
-    ax.legend(fontsize=11)
-    ax.grid(True, alpha=0.3)
-
-    # Add an annotation arrow highlighting the variance gap
-    if len(vanilla_var) > 100:
-        mid_point = len(vanilla_var) // 2
-        ax.annotate(
-            'Value Baseline reduces variance',
-            xy=(mid_point, baseline_var[mid_point]),
-            xytext=(mid_point + 50, max(vanilla_var) * 0.7),
-            fontsize=11,
-            arrowprops=dict(arrowstyle='->', color='gray'),
-            color='gray',
-        )
-
-    plt.tight_layout()
-    plt.savefig('output/reinforce_baseline_variance_comparison.png', dpi=150, bbox_inches='tight')
-    print("  Variance comparison plot saved to output/reinforce_baseline_variance_comparison.png")
-    plt.show()
+def plot_variance_comparison(measurements):
+    checkpoints, raw, centered = np.asarray(measurements).T
+    fig, ax = plt.subplots(figsize=(9, 4.6), layout="constrained")
+    x = np.arange(len(checkpoints))
+    for values, offset, color, label in [
+        (raw, -0.19, COLORS[0], "Return"),
+        (centered, 0.19, COLORS[1], "Return minus value"),
+    ]:
+        bars = ax.bar(x + offset, values, width=0.36, color=color, label=label)
+        ax.bar_label(bars, fmt="%.2f", padding=4, fontsize=9)
+    ax.set_xticks(x, checkpoints.astype(int))
+    ax.set(title=f"Gradient variance at a fixed policy  ·  {PROBE_EPISODES} paired episodes per checkpoint",
+           xlabel="Training episode of the frozen policy", ylabel="Sum of coordinate variances")
+    ax.set_axisbelow(True)
+    ax.margins(y=0.24)
+    ax.grid(axis="y", alpha=0.25)
+    ax.legend(ncols=2, loc="upper center")
+    fig.savefig("output/reinforce_baseline_variance_comparison.png", dpi=170)
 
 
-# ==========================================
-# Program entry point
-# ==========================================
 if __name__ == "__main__":
     run_comparison()

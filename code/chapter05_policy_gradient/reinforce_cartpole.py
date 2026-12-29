@@ -93,14 +93,11 @@ def compute_returns(rewards, gamma=0.99):
     Returns:
         returns: list of discounted cumulative returns at each step
     """
-    returns = []
-    G = 0  # Cumulative return
-
-    # Iterate from back to front, using the recurrence G_t = r_t + gamma * G_{t+1}
-    for reward in reversed(rewards):
-        G = reward + gamma * G
-        returns.insert(0, G)  # Insert at the head of the list to preserve time order
-
+    returns = [0.0] * len(rewards)
+    G = 0.0
+    for t in reversed(range(len(rewards))):
+        G = rewards[t] + gamma * G
+        returns[t] = G
     return returns
 
 

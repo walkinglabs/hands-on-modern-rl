@@ -123,17 +123,15 @@ This script trains two policies:
 | Vanilla REINFORCE          | `G_t`          | None          | Only looks at how many points were actually obtained  |
 | REINFORCE + Value Baseline | `G_t - V(s_t)` | Value Network | Looks at how much better than the state's expectation |
 
-Both versions use the same CartPole environment and the same policy network.
-The only difference is the learning signal used for updating:
-the vanilla version uses the full return $G_t$;
-the Value Baseline version trains a value network to estimate $V(s_t)$, and updates the policy using the advantage $G_t - V(s_t)$.
+Both runs start from seed 0 with the same initial policy. The vanilla update uses $G_t$. The baseline version saves the value predictions before fitting the critic on this episode and uses $G_t-V(s_t)$ for the policy update.
 
-After the script finishes, it will produce two plots:
+The script produces two plots and a table of measurements.
 
-| Output File                                         | Description                               |
-| --------------------------------------------------- | ----------------------------------------- |
-| `output/reinforce_baseline_reward_comparison.png`   | Episode reward curves for both methods    |
-| `output/reinforce_baseline_variance_comparison.png` | Variance curves of the gradient estimates |
+| Output File                                         | Description                                    |
+| --------------------------------------------------- | ---------------------------------------------- |
+| `output/reinforce_baseline_reward_comparison.png`   | Episode reward curves for both methods         |
+| `output/reinforce_baseline_variance_comparison.png` | Paired gradient variances at each fixed policy |
+| `output/reinforce_gradient_variance.csv`            | Both measurements at every checkpoint          |
 
 The figures in this handout are exported by this script.
 
@@ -160,12 +158,10 @@ For that reason, the moving average trend is more informative than the raw curve
 
 In this run, the average return over the last 50 episodes for vanilla REINFORCE is about `95.1`.
 It is clearly learning, but it learns slowly, and there is a noticeable mid-training drop.
-With a value baseline, the average return over the last 50 episodes is about `493.0`,
+With a value baseline, the average return over the last 50 episodes is about `482.1`,
 which is already very close to CartPole's `500`-step limit.
 
-This difference makes the point concrete:
-the value baseline is not a decorative mathematical term.
-On the same task, it can bring the policy into the “basically balancing” regime faster, and it reduces the probability of sudden regressions late in training.
+The baseline run approached the return limit earlier in this example. Repeating the experiment across several seeds would show how consistent the difference is.
 
 ## 6.5.5 Watching the Replays
 
@@ -179,32 +175,21 @@ The policy is no longer random, but its corrections are not stable enough after 
 ![CartPole replay after training with vanilla REINFORCE: the policy has learned some balancing actions, but it gradually becomes unstable.](../../chapter08_policy_gradient/images/cartpole-vanilla-reinforce.gif)
 
 **REINFORCE + Value Baseline: it more consistently pulls the pole back toward the center.**
-In this rendering, the return is `355`.
-It does not hit the 500-step ceiling every time, but its corrective actions are visibly more coherent, and it is more likely to recover when the pole deviates.
+The deterministic replay reached the `500`-step time limit. It illustrates performance from one initial state.
 
 ![CartPole replay after training with REINFORCE + Value Baseline: the policy corrects the pole angle more consistently.](../../chapter08_policy_gradient/images/cartpole-reinforce-baseline.gif)
 
-The purpose of these replays is not to claim that one particular random seed will always look like this.
-Rather, they help interpret the gap seen in the reward curves.
-With the vanilla update, the learning signal is noisier: the policy can pick up useful actions, but its judgment across different states can remain unstable.
-By using $G_t - V(s_t)$, the Value Baseline version filters out part of the effect of “this state was already easy” or “this state was already dangerous,” and makes it easier for learning to focus on the incremental contribution of the action itself.
+The replays show how actions affect balance. To measure the variability of the updates, we need repeated samples from a fixed policy.
 
-## 6.5.6 Reading the Variance Curves
+## 6.5.6 Measuring Gradient Variance at a Fixed Policy
 
-The reward curve answers, “Is the policy getting better?”
-The variance curve addresses a different question:
-why does the value baseline make training more stable?
+As training progresses, the policy itself changes. To isolate sampling noise, pause the baseline run every 100 episodes, freeze both networks, and draw 128 fresh episodes. Compute two gradients from each episode, one with $G_t$ and one with $G_t-V(s_t)$. This measurement uses a separate random stream and makes no parameter updates.
 
-![Variance comparison of gradient estimates between vanilla REINFORCE and REINFORCE + Value Baseline on CartPole. After turning returns into advantages, the Value Baseline concentrates the gradient signal.](../../chapter08_policy_gradient/images/reinforce-baseline-cartpole-variance.png)
+![Paired gradient variances with raw returns and with a value baseline at six policy checkpoints.](../../chapter08_policy_gradient/images/reinforce-baseline-cartpole-variance.png)
 
-This plot shows the variance of gradient estimates within a sliding window.
-A larger value means that different episodes imply more divergent update directions;
-a smaller value means that updates are more consistent from episode to episode.
+The experiment averages the loss over the steps of each episode. `torch.autograd.grad` computes its gradient for all actor parameters. Stack the gradients into a `128 × 17410` matrix, compute the sample variance of each column, and add those variances. Both direction and magnitude affect the result.
 
-In this run, the variance of the gradient estimate is about `100.41` for vanilla REINFORCE and about `38.27` for the Value Baseline version.
-In other words, the Value Baseline reduces the variance to roughly `38.1%` of the original.
-This aligns with what we saw in the reward curves:
-when the learning signal is steadier, the policy is more likely to keep moving in the direction of “keeping the pole upright.”
+At initialization, the sums were `9.85` and `9.87`, so the baseline did not help yet. At episode 500 the same frozen policy gave `135.27` with raw returns and `10.64` with the baseline, about `7.9%` of the former. Compare the two bars within a checkpoint. Each checkpoint represents a different policy.
 
 ## 6.5.7 What Actually Changed in the Code?
 
@@ -232,10 +217,7 @@ starting from state $s_t$, how many points one typically obtains.
 Then the policy network no longer uses $G_t$ directly; instead it uses the advantage:
 
 ```python
-with torch.no_grad():
-    values_pred = value_net(states_t)
-
-advantages = returns_t - values_pred
+advantages = returns_t - values.detach()
 policy_loss = -(log_probs * advantages).mean()
 ```
 
@@ -243,9 +225,7 @@ These lines are the essence of the value baseline.
 If `advantages` is positive, the outcome was better than expected and the corresponding action should become more likely;
 if `advantages` is negative, the outcome was worse than expected and the corresponding action should become less likely.
 
-Note that the value baseline does not depend on the current action itself, and therefore it does not change the expected direction of the policy gradient.
-What it changes is the magnitude of the estimation noise.
-This is why we call it “variance reduction,” not “changing the objective.”
+Here `values` comes from the forward pass before this episode's critic update. `detach()` keeps the policy loss from updating the critic. Fitting the critic first and then recomputing the predictions could make the baseline depend on the sampled action through the return. The expectation argument in Section 6.2 applies to episode sums. This experiment averages over steps, and episode length depends on the actions, so we measure the variance of this update separately.
 
 ## 6.5.8 Returning to the Picture
 
@@ -282,7 +262,7 @@ In the next chapter, Actor-Critic will go one step further: it will replace full
 - CartPole is better than bandits for demonstrating value baselines: it has state, clear failure modes, and episode length makes performance easy to read.
 - Vanilla REINFORCE updates with $G_t$, so it is easily misled by episodic luck.
 - A Value Baseline learns $V(s_t)$ and changes the learning signal from $G_t$ to $G_t - V(s_t)$.
-- The Value Baseline does not change the expected direction of the policy gradient, but it can greatly reduce variance and make training more stable.
+- With a fixed policy, the paired measurements show how the quality of a learned value baseline affects gradient variance.
 - In this section, the baseline already has a “critic-like” flavor; the next chapter turns it into a true Actor-Critic method.
 
 ## Exercises
