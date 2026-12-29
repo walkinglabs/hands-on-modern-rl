@@ -7,10 +7,13 @@ Solution: replace the raw return with an advantage function
     advantage = G_t - V(s_t)
     where V(s_t) is a value network's estimate of the state
 
-Why does a baseline reduce variance?
-    - The absolute value of G_t can be large (e.g. 200), but the differences across time steps are small
-    - After subtracting V(s), the advantage fluctuates around 0 with much smaller magnitude
-    - Mathematically, E[G_t - b] = E[G_t] (as long as b doesn't depend on the action), so the expectation is unchanged while variance drops
+Why can a baseline reduce variance?
+    - A good estimate of V(s_t) removes predictable variation in returns.
+    - For a fixed, action-independent baseline b, the conditional mean of
+      grad log pi(a_t|s_t) * b(s_t) is zero. This preserves the expected
+      score-weighted update even though subtracting b changes the return.
+    - Both experiments average steps uniformly. The discounted episode
+      gradient also weights each step by gamma**t before summing.
 
 How to run:
     python reinforce_with_baseline.py
@@ -212,8 +215,8 @@ def train_reinforce_with_baseline(num_episodes=500, gamma=0.99, lr=1e-3):
     """
     REINFORCE + value baseline
 
-    Advantage function: A(s,a) = G_t - V(s_t)
-    Policy loss: -sum log pi(a_t|s_t) * A(s_t, a_t)
+    Sample advantage: A_hat_t = G_t - V(s_t)
+    Policy loss: -mean_t [log pi(a_t|s_t) * A_hat_t]
     Value loss: MSE(V(s_t), G_t)
 
     Two networks are trained simultaneously:

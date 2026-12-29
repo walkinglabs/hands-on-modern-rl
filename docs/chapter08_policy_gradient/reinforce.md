@@ -97,19 +97,22 @@ $$
 
 这就是策略梯度定理出场的地方。1992 年，Williams 在 REINFORCE 论文中证明：那个看似无法计算的梯度 $\nabla_\theta J(\theta)$，可以被转化为一个可以用采样来估计的形式 [^1]。后来 Sutton 等人在 2000 年进一步推广和系统化了这一结果 [^2]。
 
-$$\nabla_\theta J(\theta) = \mathbb{E}_{\pi_\theta} \left[ \sum_t \nabla_\theta \log \pi_\theta(a_t | s_t) \cdot G_t \right]$$
+这里的 $J$ 从回合起点计算折扣。设一条轨迹有 $T$ 步，$G_t=\sum_{k=t}^{T-1}\gamma^{k-t}r_k$ 把第 $t$ 步当作起点。要把这一步的贡献折算回回合起点，还要乘 $\gamma^t$。
+
+$$\nabla_\theta J(\theta) = \mathbb{E}_{\tau\sim\pi_\theta} \left[ \sum_{t=0}^{T-1} \gamma^t \nabla_\theta \log \pi_\theta(a_t \mid s_t) \cdot G_t \right]$$
 
 逐项认识：
 
-| 符号                                        | 角色           | 含义                                                      |
-| ------------------------------------------- | -------------- | --------------------------------------------------------- |
-| $\nabla_\theta$                             | 求梯度         | "参数该往哪调"                                            |
-| $\log \pi_\theta(a_t \| s_t)$               | 对数概率       | 在状态 $s_t$ 下，策略选择动作 $a_t$ 的对数概率            |
-| $\nabla_\theta \log \pi_\theta(a_t \| s_t)$ | 对数概率的梯度 | "参数怎么调能改变这个动作被选中的概率"                    |
-| $G_t$                                       | 累积回报       | 从时刻 $t$ 到结束的总奖励——"做了这个动作后最终拿了多少分" |
-| 外层 $\mathbb{E}$                           | 期望           | "跑很多次取平均"——用采样来近似                            |
+| 符号                                        | 角色           | 含义                                           |
+| ------------------------------------------- | -------------- | ---------------------------------------------- |
+| $\nabla_\theta$                             | 求梯度         | "参数该往哪调"                                 |
+| $\log \pi_\theta(a_t \| s_t)$               | 对数概率       | 在状态 $s_t$ 下，策略选择动作 $a_t$ 的对数概率 |
+| $\nabla_\theta \log \pi_\theta(a_t \| s_t)$ | 对数概率的梯度 | "参数怎么调能改变这个动作被选中的概率"         |
+| $G_t$                                       | 折扣回报       | 从第 $t$ 步开始累加，当前奖励的权重为 1        |
+| $\gamma^t$                                  | 时间权重       | 把第 $t$ 步的贡献折算回回合起点                |
+| 外层 $\mathbb{E}$                           | 期望           | "跑很多次取平均"——用采样来近似                 |
 
-翻译成一句话：**如果一个动作导致了好的结果（$G_t$ 大），就增加再做这个动作的概率；如果导致了坏的结果（$G_t$ 小），就降低它的概率。**
+例如，$r_2$ 在 $G_1$ 中的权重是 $\gamma$。第 1 步再乘 $\gamma^1$，就得到目标函数里 $r_2$ 的权重 $\gamma^2$。当 $\gamma=1$ 时，每一步的外层权重都等于 1。
 
 ### 赌博机场景的梯度计算
 
@@ -191,13 +194,13 @@ $$
 | 1    | $\log \pi_\theta(\text{左}\mid s_1) = -0.7$ | $[-0.2, 0.4]$                               | $4.7$  |
 | 2    | $\log \pi_\theta(\text{右}\mid s_2) = -0.3$ | $[0.1, 0.2]$                                | $3$    |
 
-每一步贡献的梯度项：
+先算出三步的权重 $\gamma^t G_t$，依次为 $5.23$、$0.9\times4.7=4.23$ 和 $0.9^2\times3=2.43$。把各步的对数概率梯度乘以相应权重，得到
 
 $$
 \begin{aligned}
-\text{步骤 0：} \quad \nabla_\theta \log \pi_\theta(a_0|s_0) \cdot G_0 &= [0.3, -0.1] \times 5.23 = [1.569, -0.523], \\
-\text{步骤 1：} \quad \nabla_\theta \log \pi_\theta(a_1|s_1) \cdot G_1 &= [-0.2, 0.4] \times 4.7 = [-0.94, 1.88], \\
-\text{步骤 2：} \quad \nabla_\theta \log \pi_\theta(a_2|s_2) \cdot G_2 &= [0.1, 0.2] \times 3 = [0.3, 0.6].
+\gamma^0 G_0 \nabla_\theta \log \pi_\theta(a_0\mid s_0) &= 5.23 \times [0.3, -0.1] = [1.569, -0.523], \\
+\gamma^1 G_1 \nabla_\theta \log \pi_\theta(a_1\mid s_1) &= 4.23 \times [-0.2, 0.4] = [-0.846, 1.692], \\
+\gamma^2 G_2 \nabla_\theta \log \pi_\theta(a_2\mid s_2) &= 2.43 \times [0.1, 0.2] = [0.243, 0.486].
 \end{aligned}
 $$
 
@@ -205,17 +208,17 @@ $$
 
 $$
 \begin{aligned}
-\sum_t \nabla_\theta \log \pi_\theta(a_t|s_t) \cdot G_t &= [1.569, -0.523] + [-0.94, 1.88] + [0.3, 0.6] \\
-&= [1.569 - 0.94 + 0.3,\ -0.523 + 1.88 + 0.6] \\
-&= [0.929,\ 1.957].
+\sum_t \gamma^t G_t \nabla_\theta \log \pi_\theta(a_t\mid s_t)
+&= [1.569 - 0.846 + 0.243,\ -0.523 + 1.692 + 0.486] \\
+&= [0.966,\ 1.655].
 \end{aligned}
 $$
 
-如果 $\alpha = 0.01$，参数更新为 $\theta \leftarrow \theta + 0.01 \times [0.929,\ 1.957]$。第二步的贡献最大（$G_1=4.7$ 且梯度分量 $0.4$ 较大），说明"在 $s_1$ 选左"这个决策对最终回报的贡献突出，参数会朝"增大在 $s_1$ 选左的概率"方向移动。
+学习率取 $\alpha=0.01$ 时，这条轨迹给出的参数增量是 $0.01\times[0.966,1.655]=[0.00966,0.01655]$。多条独立轨迹的梯度估计可以按轨迹取平均。
 
 ### 对数导数技巧
 
-为什么不直接写成 $\nabla_\theta \pi_\theta(a_t|s_t) \cdot G_t$，非要多一个 $\log$？
+为什么不直接写成 $\gamma^t \nabla_\theta \pi_\theta(a_t|s_t) \cdot G_t$，非要多一个 $\log$？
 
 这是一个数学技巧，叫做**对数导数技巧**（Log-Derivative Trick）。根据链式法则：
 
@@ -256,21 +259,34 @@ $$
 
 目标函数的梯度需要对轨迹的概率分布求导：
 
-$$\nabla_\theta J(\theta) = \nabla_\theta \sum_{\tau} P(\tau; \theta) \sum_t r_t(\tau)$$
+$$\nabla_\theta J(\theta) = \nabla_\theta \sum_{\tau} P(\tau; \theta) \sum_{k=0}^{T-1}\gamma^k r_k(\tau)$$
 
 其中 $\tau = (s_0, a_0, s_1, a_1, \ldots)$ 是一条轨迹，$P(\tau; \theta)$ 是策略产生轨迹 $\tau$ 的概率。梯度只能作用于 $P(\tau; \theta)$（奖励不依赖参数）：
 
-$$\nabla_\theta J(\theta) = \sum_{\tau} \nabla_\theta P(\tau; \theta) \sum_t r_t(\tau)$$
+$$\nabla_\theta J(\theta) = \sum_{\tau} \nabla_\theta P(\tau; \theta) \sum_{k=0}^{T-1}\gamma^k r_k(\tau)$$
 
 关键一步：利用恒等式 $\nabla_\theta P = P \cdot \nabla_\theta \log P$：
 
-$$\nabla_\theta J(\theta) = \sum_{\tau} P(\tau; \theta) \left( \nabla_\theta \log P(\tau; \theta) \right) \sum_t r_t(\tau)$$
+$$\nabla_\theta J(\theta) = \sum_{\tau} P(\tau; \theta) \left( \nabla_\theta \log P(\tau; \theta) \right) \sum_{k=0}^{T-1}\gamma^k r_k(\tau)$$
 
-轨迹概率可以分解为：$P(\tau; \theta) = \prod_t \pi_\theta(a_t|s_t) \cdot P(s_{t+1}|s_t, a_t)$。取对数后对 $\theta$ 求梯度，环境转移概率 $P(s'|s,a)$ 不依赖于 $\theta$，所以只剩策略部分：
+假设初始分布 $\rho_0$、状态转移和奖励机制都与 $\theta$ 无关。轨迹概率可以写为 $P(\tau;\theta)=\rho_0(s_0)\prod_t\pi_\theta(a_t\mid s_t)P(s_{t+1}\mid s_t,a_t)$。取对数再求梯度，只剩下策略项。
 
 $$\nabla_\theta \log P(\tau; \theta) = \sum_t \nabla_\theta \log \pi_\theta(a_t|s_t)$$
 
-代回期望中，就得到了策略梯度定理。这个过程最妙的地方在于：环境动力学（状态转移概率）在求导时被消掉了。这意味着策略梯度**不需要知道环境的模型**——这是它比动态规划方法灵活得多的根本原因。
+给定选动作前的历史 $h_t$，过去的奖励已经确定，而当前动作的对数概率梯度满足
+
+$$
+\mathbb{E}\!\left[\nabla_\theta\log\pi_\theta(a_t\mid s_t)\mid h_t\right]
+=\nabla_\theta\sum_a\pi_\theta(a\mid s_t)=0.
+$$
+
+因此，过去的奖励与这一步的对数概率梯度相乘后，期望为零。第 $t$ 步只保留从这一步起的奖励，其权重为
+
+$$
+\sum_{k=t}^{T-1}\gamma^k r_k
+=\gamma^t\sum_{k=t}^{T-1}\gamma^{k-t}r_k
+=\gamma^t G_t.
+$$
 
 </details>
 
@@ -279,23 +295,25 @@ $$\nabla_\theta \log P(\tau; \theta) = \sum_t \nabla_\theta \log \pi_\theta(a_t|
 策略梯度定理告诉了我们梯度的形式。**REINFORCE** 就是这个定理最朴素的实现——用[蒙特卡洛采样](../chapter03_mdp/dp-mc-td)来估计期望。算法流程：
 
 1. 用当前策略 $\pi_\theta$ 跑完一个完整的 episode，记录每一步的状态、动作和奖励
-2. 对每一步，计算从那一步到 episode 结束的累积回报 $G_t = \sum_{k=t}^{T} \gamma^{k-t} r_k$
-3. 用采样来估计梯度：$\nabla_\theta J \approx \sum_t \nabla_\theta \log \pi_\theta(a_t|s_t) \cdot G_t$
+2. 对每一步，计算从那一步到 episode 结束的累积回报 $G_t = \sum_{k=t}^{T-1} \gamma^{k-t} r_k$
+3. 给每一步的回报乘上 $\gamma^t$，用采样来估计梯度 $\nabla_\theta J \approx \sum_t \gamma^t \nabla_\theta \log \pi_\theta(a_t|s_t) \cdot G_t$
 4. 沿梯度方向更新参数：$\theta \leftarrow \theta + \alpha \nabla_\theta J$
 
-在 PyTorch 中，这可以写成一行：
+在 PyTorch 中，第 $t$ 步对损失的贡献是
 
 ```python
-loss = -log_prob * G_t  # 负号因为 PyTorch 默认做梯度下降（最小化），而我们要梯度上升（最大化）
+loss_t = -(gamma ** t) * log_prob * G_t
 ```
 
-完整的多步版本：
+一条完整轨迹只需要倒序遍历一次。$G_t$ 从未来向前递推，指数 $t$ 始终从本回合的第一步算起。
 
 ```python
 # REINFORCE 核心（多步版本）
-for t in range(len(rewards)):
-    G_t = sum(gamma ** k * rewards[t + k] for k in range(len(rewards) - t))
-    loss += -log_probs[t] * G_t
+loss = 0.0
+G_t = 0.0
+for t in reversed(range(len(rewards))):
+    G_t = rewards[t] + gamma * G_t
+    loss = loss - (gamma ** t) * log_probs[t] * G_t
 
 optimizer.zero_grad()
 loss.backward()
@@ -342,34 +360,34 @@ $$
 
 **第二步：计算梯度估计。**
 
-每步的梯度项为 $\nabla_\theta \log \pi_\theta(a_t|s_t) \cdot G_t$。在 PyTorch 中，`log_prob` 就是 $\log \pi_\theta(a_t|s_t)$，自动微分会处理梯度。这里只看标量 loss 的构成：
+自动微分会对每个动作的对数概率求导。用同一组权重 $5.23$、$4.23$ 和 $2.43$，将表中的对数概率代入损失函数，得到
 
 $$
 \begin{aligned}
-\text{loss} &= -\sum_{t=0}^{2} \log \pi_\theta(a_t|s_t) \cdot G_t \\
-&= -(\log \pi_\theta(\text{右}|s_0) \cdot G_0 + \log \pi_\theta(\text{左}|s_1) \cdot G_1 + \log \pi_\theta(\text{右}|s_2) \cdot G_2) \\
-&= -((-0.4) \times 5.23 + (-0.7) \times 4.7 + (-0.3) \times 3) \\
-&= -(−2.092 + (−3.29) + (−0.9)) \\
-&= -(-6.282) \\
-&= 6.282.
+\text{loss} &= -\sum_{t=0}^{2} \gamma^t \log \pi_\theta(a_t\mid s_t) G_t \\
+&= -\bigl((-0.4)\times5.23+(-0.7)\times4.23+(-0.3)\times2.43\bigr) \\
+&= 2.092 + 2.961 + 0.729 \\
+&= 5.782.
 \end{aligned}
 $$
 
 **第三步：反向传播与参数更新。**
 
-`loss.backward()` 计算的是 $\nabla_\theta \text{loss}$。因为 $\text{loss} = -\sum_t \log \pi_\theta(a_t|s_t) \cdot G_t$，所以
+反向传播时把采样得到的回报视为常量。`loss.backward()` 算出的梯度为
 
 $$
-\nabla_\theta \text{loss} = -\sum_t \nabla_\theta \log \pi_\theta(a_t|s_t) \cdot G_t.
+\nabla_\theta \text{loss} = -\sum_t \gamma^t \nabla_\theta \log \pi_\theta(a_t|s_t) \cdot G_t.
 $$
 
 `optimizer.step()` 执行 $\theta \leftarrow \theta - \alpha \cdot \nabla_\theta \text{loss}$（PyTorch 默认梯度下降），负负得正：
 
 $$
-\theta \leftarrow \theta - \alpha \cdot \left(-\sum_t \nabla_\theta \log \pi_\theta(a_t|s_t) \cdot G_t\right) = \theta + \alpha \sum_t \nabla_\theta \log \pi_\theta(a_t|s_t) \cdot G_t.
+\theta \leftarrow \theta + \alpha \sum_t \gamma^t G_t \nabla_\theta \log \pi_\theta(a_t\mid s_t).
 $$
 
-这正是梯度上升。这一轮更新让参数朝着"增大高回报动作概率"的方向移动。
+**和实验代码对照。** 上式按回合求和。CartPole 实验把每步的损失等权平均，折扣只出现在 $G_t$ 中。对于 $\gamma<1$，省去外层的 $\gamma^t$ 会改变不同时刻的相对权重，甚至可能改变更新方向。若已按折扣访问分布采样，时间权重已体现在采样概率中。参见 [Is the Policy Gradient a Gradient?](https://arxiv.org/abs/1906.07073)。
+
+例如，两步动作 $a_0,a_1$ 独立，每步都以概率 $p$ 取 1，否则取 0。设 $r_0=-3a_0$、$r_1=4a_1$、$\gamma=0.5$，那么 $J(p)=-3p+0.5\times4p=-p$，导数为 $-1$。漏掉外层折扣后，第二步的权重变成 1，期望更新方向就是 $-3+4=+1$。
 
 ### 一个最简例子 与 赌博机
 

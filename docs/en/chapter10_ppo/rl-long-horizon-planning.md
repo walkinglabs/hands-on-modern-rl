@@ -24,15 +24,15 @@ Sparse reward does not always mean literally no reward. Sometimes reward exists 
 
 Even when the final reward arrives, the agent must decide **which earlier action deserves credit**. In a 1,000-step episode with final reward +1, did step 37 matter more than step 892? This is the **credit assignment problem**, and it worsens as the horizon grows.
 
-The mathematical source is visible in REINFORCE:
+Consider the REINFORCE estimator for the expected discounted return from the start of an episode. In each of $N$ episodes of length $T$, the factor $\gamma^t$ discounts the return from step $t$ back to the start.
 
 $$
-\nabla_\theta J(\theta) \approx \frac{1}{N} \sum_{i=1}^{N} \sum_{t=0}^{T}
+\nabla_\theta J(\theta) \approx \frac{1}{N} \sum_{i=1}^{N} \sum_{t=0}^{T-1} \gamma^t
 \nabla_\theta \log \pi_\theta(a_t^{(i)} | s_t^{(i)})
-\left(\sum_{t'=t}^{T} \gamma^{t'-t} r_{t'}^{(i)}\right).
+\left(\sum_{t'=t}^{T-1} \gamma^{t'-t} r_{t'}^{(i)}\right).
 $$
 
-When $T$ is large, the return-to-go $G_t=\sum_{t'=t}^{T}\gamma^{t'-t}r_{t'}$ has high variance. Actor-Critic and GAE reduce this variance by using a value function to estimate each step's contribution rather than relying only on raw sampled returns.
+When $T$ is large, the return-to-go $G_t=\sum_{t'=t}^{T-1}\gamma^{t'-t}r_{t'}$ can have high variance. Actor-Critic and GAE can reduce this variance by using a value function to estimate each step's contribution rather than relying only on raw sampled returns.
 
 ### Exploration-Space Explosion
 

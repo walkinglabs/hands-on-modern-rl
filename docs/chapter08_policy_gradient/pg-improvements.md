@@ -8,15 +8,15 @@
 
 回顾策略梯度定理：
 
-$$\nabla_\theta J(\theta) = \mathbb{E}_{\pi_\theta} \left[ \sum_t \nabla_\theta \log \pi_\theta(a_t | s_t) \cdot G_t \right]$$
+$$\nabla_\theta J(\theta) = \mathbb{E}_{\pi_\theta} \left[ \sum_t \gamma^t \nabla_\theta \log \pi_\theta(a_t | s_t) \cdot G_t \right]$$
 
 现在把 $G_t$ 换成 $G_t - b(s_t)$，其中 $b(s_t)$ 是一个只依赖状态、不依赖动作的函数：
 
-$$\nabla_\theta J(\theta) = \mathbb{E}_{\pi_\theta} \left[ \sum_t \nabla_\theta \log \pi_\theta(a_t | s_t) \cdot \left(G_t - b(s_t)\right) \right]$$
+$$\nabla_\theta J(\theta) = \mathbb{E}_{\pi_\theta} \left[ \sum_t \gamma^t \nabla_\theta \log \pi_\theta(a_t | s_t) \cdot \left(G_t - b(s_t)\right) \right]$$
 
-为什么这不改变期望？因为基线项的贡献为零：
+固定时刻 $t$ 和状态 $s_t$，先对动作求期望。只要基线与当前动作无关，它对这一步的梯度贡献就为零。再对状态求期望、对时间求和，结论仍然成立。
 
-$$\mathbb{E}_{\pi_\theta} \left[ \sum_t \nabla_\theta \log \pi_\theta(a_t | s_t) \cdot b(s_t) \right] = \sum_t b(s_t) \cdot \underbrace{\mathbb{E}_{a_t \sim \pi_\theta} \left[ \nabla_\theta \log \pi_\theta(a_t | s_t) \right]}_{= \, 0} = 0$$
+$$\mathbb{E}_{a_t\sim\pi_\theta(\cdot\mid s_t)}\left[\gamma^t b(s_t)\nabla_\theta\log\pi_\theta(a_t\mid s_t)\right]=\gamma^t b(s_t)\nabla_\theta\sum_a\pi_\theta(a\mid s_t)=0$$
 
 最后一步用到了一个关键恒等式：对数概率梯度的期望为零。直觉上，$\nabla_\theta \log \pi_\theta(a|s)$ 衡量的是"怎么调参数能增加某个动作的概率"，把所有动作的这个量按概率加权平均，增减刚好抵消。
 
@@ -95,6 +95,8 @@ with torch.no_grad():
 advantages = returns_t - values_pred  # Â_t = G_t - V(s_t)
 policy_loss = -(log_probs * advantages).mean()
 ```
+
+这里沿用 CartPole 实验的写法，对各步的损失等权平均。如果要估计上一节从回合起点折扣的目标梯度，就要给第 $t$ 步的优势再乘 $\gamma^t$，先在每个回合内求和，再对回合取平均。
 
 价值网络的训练目标是让 $V(s_t)$ 尽量接近 $G_t$——也就是说，它在学习"从这个状态出发，平均能拿多少分"。策略网络不再直接使用 $G_t$，而是使用优势 $\hat{A}_t = G_t - V(s_t)$。
 

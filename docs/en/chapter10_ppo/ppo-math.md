@@ -11,7 +11,7 @@ In the previous section, we trained LunarLander with SB3's PPO and looked at cur
 ::: tip Prerequisites
 This section starts directly from PPO's derivation starting point. The following concepts are assumed (for a review, see the [Appendix](#appendix-deriving-policy-gradients-and-advantage-from-scratch)):
 
-- **Policy gradient theorem**: $\nabla_\theta J(\theta) = \mathbb{E}_t[\nabla_\theta \log \pi_\theta(a_t\mid s_t)\hat{A}_t]$
+- **Policy gradient theorem**: $\nabla_\theta J(\theta) = \mathbb{E}_{\tau\sim\pi_\theta}[\sum_t \gamma^t \nabla_\theta \log \pi_\theta(a_t\mid s_t)G_t]$
 - **Advantage function $A_t$**: measures how much better an action is than average; baseline provided by the Critic
 - **Actor-Critic framework**: Actor chooses actions, Critic estimates state values
 - **On-policy constraint**: vanilla policy gradients require data from the current policy; each batch can only be used once
@@ -182,11 +182,12 @@ In code this is `surr1 = ratio * advantages`, right after `ratio` in the PPO upd
 
 <PpoCodeFocus focus="surr1" />
 
-This objective has an important property:
+At $\theta=\theta_{\text{old}}$, the surrogate gives the usual policy gradient estimate **on the same batch**. Here $\mathbb{E}_t$ averages the sampled steps uniformly. The discounted episode objective in Appendix A.3 weights steps by $\gamma^t$ before summing within each episode.
 
-**at $\theta=\theta_{\text{old}}$, its first-order gradient matches the vanilla policy gradient.**
-
-$$\nabla_\theta L^{\text{IS}}(\theta) \bigg|_{\theta = \theta_{\text{old}}} = \nabla_\theta J(\theta)$$
+$$
+\left.\nabla_\theta L^{\text{IS}}(\theta)\right|_{\theta=\theta_{\text{old}}}
+= \left.\mathbb{E}_t\!\left[\nabla_\theta\log\pi_\theta(a_t\mid s_t)A_t\right]\right|_{\theta=\theta_{\text{old}}}
+$$
 
 The check is straightforward: when $\theta=\theta_{\text{old}}$, we have $r_t=1$. Also $\nabla_\theta r_t = \nabla_\theta \frac{\pi_\theta}{\pi_{\text{old}}} = \frac{\nabla_\theta \pi_\theta}{\pi_{\text{old}}}$. Substituting restores the policy-gradient form.
 
@@ -767,10 +768,10 @@ In code we compute it backward:
 
 ```python {4}
 G = 0
-returns = []
-for reward in reversed(rewards):
-    G = reward + gamma * G
-    returns.insert(0, G)
+returns = [0.0] * len(rewards)
+for t in reversed(range(len(rewards))):
+    G = rewards[t] + gamma * G
+    returns[t] = G
 ```
 
 The policy objective can be written as:
@@ -786,7 +787,7 @@ $J(\theta)$ reads as "how good is the policy" — we maximize not the reward fro
 How do we adjust $\theta$ to increase $J(\theta)$? Write the objective as a sum over all trajectories:
 
 $$
-J(\theta) = \sum_{\tau} p_\theta(\tau)R(\tau)
+J(\theta) = \sum_{\tau} p_\theta(\tau)R(\tau),\qquad R(\tau)=\sum_{k=0}^{T-1}\gamma^k r_k
 $$
 
 Differentiate with respect to $\theta$, using the identity $\nabla_\theta p_\theta(\tau) = p_\theta(\tau)\nabla_\theta \log p_\theta(\tau)$:
@@ -795,16 +796,18 @@ $$
 \nabla_\theta J(\theta) = \mathbb{E}_{\tau\sim\pi_\theta}\left[\nabla_\theta \log p_\theta(\tau)R(\tau)\right]
 $$
 
-Expanding $\log p_\theta(\tau)$ and differentiating makes $P$ and $\rho_0$ vanish, yielding the REINFORCE gradient:
+Assume the initial distribution, transition dynamics, and reward mechanism are independent of $\theta$. Then $\nabla_\theta\log p_\theta(\tau)$ is the sum of the action scores $\nabla_\theta\log\pi_\theta(a_t\mid s_t)$. Each score has conditional mean zero given the history before the action, so its product with any past reward has zero expectation. The remaining weight at step $t$ is $\sum_{k=t}^{T-1}\gamma^k r_k=\gamma^t G_t$. Substituting gives
 
 $$
-\nabla_\theta J(\theta) = \mathbb{E}_{\tau\sim\pi_\theta}\left[\sum_{t=0}^{T-1}\nabla_\theta \log \pi_\theta(a_t\mid s_t)G_t\right]
+\nabla_\theta J(\theta) = \mathbb{E}_{\tau\sim\pi_\theta}\left[\sum_{t=0}^{T-1}\gamma^t\nabla_\theta \log \pi_\theta(a_t\mid s_t)G_t\right]
 $$
 
-In code we write an equivalent loss and let autodiff compute gradients:
+Let `log_probs` and `returns` be one-dimensional floating-point tensors for a single episode. Each `returns[t]` holds $G_t$, discounted from step $t$. Start the time weights at one and reset $t=0$ for each episode. For a batch, sum within each episode and average the episode losses.
 
-```python {1-2}
-policy_loss = -(log_probs * returns).mean()
+```python {1-3}
+steps = torch.arange(len(returns), device=returns.device)
+weights = returns.new_tensor(gamma).pow(steps)
+policy_loss = -(weights * log_probs * returns.detach()).sum()
 policy_loss.backward()
 ```
 
@@ -864,10 +867,10 @@ $$
 \mathbb{E}_{a_t\sim\pi_\theta}\left[\nabla_\theta\log\pi_\theta(a_t\mid s_t)b(s_t)\right] = b(s_t)\nabla_\theta\sum_{a_t}\pi_\theta(a_t\mid s_t) = b(s_t)\nabla_\theta 1 = 0
 $$
 
-This derivation shows: **subtracting a baseline does not change the expected gradient direction; it only reduces variance.** Therefore the policy gradient is often written in the Actor-Critic form:
+Multiplication by $\gamma^t$ leaves the expected baseline term at zero. An action-independent baseline preserves the expected gradient, and a suitable one can reduce variance. With $V^{\pi_\theta}(s_t)$ as the baseline, taking the conditional expectation of the return given the state and action gives the true advantage $A^{\pi_\theta}(s_t,a_t)$.
 
 $$
-\nabla_\theta J(\theta) = \mathbb{E}_t\left[\nabla_\theta \log \pi_\theta(a_t\mid s_t)\hat{A}_t\right]
+\nabla_\theta J(\theta) = \mathbb{E}_{\tau\sim\pi_\theta}\left[\sum_{t=0}^{T-1}\gamma^t\nabla_\theta \log \pi_\theta(a_t\mid s_t)A^{\pi_\theta}(s_t,a_t)\right]
 $$
 
 This is the **division of labor between Actor and Critic**: the Critic estimates $V_\theta(s_t)$ to provide the "average level" of the current state, and the Actor adjusts action probabilities according to the advantage $\hat{A}_t$.

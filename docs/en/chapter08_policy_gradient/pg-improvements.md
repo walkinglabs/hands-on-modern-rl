@@ -13,15 +13,15 @@ Yes. The policy gradient theorem has an important property: in the gradient esti
 
 Recall the policy gradient theorem:
 
-$$\nabla_\theta J(\theta) = \mathbb{E}_{\pi_\theta} \left[ \sum_t \nabla_\theta \log \pi_\theta(a_t | s_t) \cdot G_t \right]$$
+$$\nabla_\theta J(\theta) = \mathbb{E}_{\pi_\theta} \left[ \sum_t \gamma^t \nabla_\theta \log \pi_\theta(a_t | s_t) \cdot G_t \right]$$
 
 Now replace $G_t$ with $G_t - b(s_t)$, where $b(s_t)$ is any function that depends only on the state and not on the action:
 
-$$\nabla_\theta J(\theta) = \mathbb{E}_{\pi_\theta} \left[ \sum_t \nabla_\theta \log \pi_\theta(a_t | s_t) \cdot \left(G_t - b(s_t)\right) \right]$$
+$$\nabla_\theta J(\theta) = \mathbb{E}_{\pi_\theta} \left[ \sum_t \gamma^t \nabla_\theta \log \pi_\theta(a_t | s_t) \cdot \left(G_t - b(s_t)\right) \right]$$
 
-Why does this not change the expectation? Because the baseline term contributes zero:
+At a fixed time $t$ and state $s_t$, take the expectation over actions first. A baseline independent of the current action contributes zero at each step, so the result also holds after averaging over states and summing over time.
 
-$$\mathbb{E}_{\pi_\theta} \left[ \sum_t \nabla_\theta \log \pi_\theta(a_t | s_t) \cdot b(s_t) \right] = \sum_t b(s_t) \cdot \underbrace{\mathbb{E}_{a_t \sim \pi_\theta} \left[ \nabla_\theta \log \pi_\theta(a_t | s_t) \right]}_{= \, 0} = 0$$
+$$\mathbb{E}_{a_t\sim\pi_\theta(\cdot\mid s_t)}\left[\gamma^t b(s_t)\nabla_\theta\log\pi_\theta(a_t\mid s_t)\right]=\gamma^t b(s_t)\nabla_\theta\sum_a\pi_\theta(a\mid s_t)=0$$
 
 The last step uses a key identity: the expectation of the score function (the gradient of the log-probability) is zero. Intuitively, $\nabla_\theta \log \pi_\theta(a|s)$ measures “how should we adjust parameters to increase the probability of a particular action.” If we take a probability-weighted average over all actions, the increases and decreases cancel exactly.
 
@@ -100,6 +100,8 @@ with torch.no_grad():
 advantages = returns_t - values_pred  # Â_t = G_t - V(s_t)
 policy_loss = -(log_probs * advantages).mean()
 ```
+
+This CartPole experiment averages the losses of all steps uniformly. To estimate the gradient of the previous section's discounted objective, multiply each advantage by $\gamma^t$, sum within each episode, and average over episodes.
 
 The value network is trained so that $V(s_t)$ is as close to $G_t$ as possible. What this step means is that it is learning “starting from this state, what score do we get on average.” The policy network no longer uses $G_t$ directly, but uses the advantage $\hat{A}_t = G_t - V(s_t)$.
 
