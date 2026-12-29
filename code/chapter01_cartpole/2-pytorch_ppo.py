@@ -177,7 +177,7 @@ def compute_gae(transitions, gamma=0.99, lam=0.95):
     - truncated (time limit): bootstrap with V(s'), but do not propagate GAE across the reset
     - end of rollout: bootstrap with the stored V(s')
     """
-    raw_advantages = []
+    raw_advantages = [0.0] * len(transitions)
     gae = 0
 
     for step in reversed(range(len(transitions))):
@@ -185,7 +185,7 @@ def compute_gae(transitions, gamma=0.99, lam=0.95):
         episode_end = t["terminated"] or t["truncated"]
         delta = t["reward"] + gamma * t["next_value"] - t["value"]
         gae = delta + gamma * lam * (1.0 - float(episode_end)) * gae
-        raw_advantages.insert(0, gae)
+        raw_advantages[step] = gae
 
     raw_advantages = torch.tensor(raw_advantages, dtype=torch.float32)
     values = torch.tensor([t["value"] for t in transitions], dtype=torch.float32)

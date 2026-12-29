@@ -48,7 +48,7 @@ def compute_gae(rewards, values, dones, gamma=0.99, lam=0.95):
         advantages: list of advantage estimates
         returns:    list of target returns
     """
-    advantages = []
+    advantages = [0.0] * len(rewards)
     gae = 0
 
     # Append a V(s_T+1)=0 at the end
@@ -69,7 +69,7 @@ def compute_gae(rewards, values, dones, gamma=0.99, lam=0.95):
         # GAE accumulation: A_t = δ_t + γλ * A_{t+1}
         gae = delta + gamma * lam * gae
 
-        advantages.insert(0, gae)
+        advantages[t] = gae
 
     # Target return = advantage + value
     returns = [a + v for a, v in zip(advantages, values[:-1])]
@@ -82,11 +82,11 @@ def compute_mc_returns(rewards, gamma=0.99):
     Compute Monte Carlo returns (accumulate discounted rewards from the end)
     Used as a reference for comparison
     """
-    returns = []
+    returns = [0.0] * len(rewards)
     G = 0
-    for r in reversed(rewards):
-        G = r + gamma * G
-        returns.insert(0, G)
+    for t in reversed(range(len(rewards))):
+        G = rewards[t] + gamma * G
+        returns[t] = G
     return returns
 
 
