@@ -31,3 +31,6 @@ jobs:
 
       - name: Check English publication quality
         run: npm run verify:english
+
+      - name: Check Mermaid diagrams parse
+        uses: jasonworden/mermaid-lint-action@ffa53876a81c77e956ebc74e7062bae3bf782faa # v1.10.0
