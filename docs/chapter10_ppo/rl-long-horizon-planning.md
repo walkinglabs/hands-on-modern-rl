@@ -20,11 +20,11 @@
 
 即便最终获得了奖励，智能体也很难判断**哪一步的哪个动作**对这个奖励贡献最大。一个 1000 步的 episode，最终奖励是 $+1$，那么第 37 步的动作和第 892 步的动作，谁贡献更大？这就是**信用分配问题**（Credit Assignment Problem），随着 horizon 增长而急剧恶化。
 
-信用分配的困难有数学上的根源：策略梯度估计的方差与有效 horizon 成正比。回顾 REINFORCE 的梯度估计：
+长程任务中的信用分配为什么困难？看一下 REINFORCE 怎样估计从回合起点折扣的目标梯度。假设有 $N$ 条轨迹，每条有 $T$ 步。外层的 $\gamma^t$ 把第 $t$ 步的回报折算到回合起点。
 
-$$\nabla_\theta J(\theta) \approx \frac{1}{N} \sum_{i=1}^{N} \sum_{t=0}^{T} \nabla_\theta \log \pi_\theta(a_t^{(i)} | s_t^{(i)}) \cdot \left(\sum_{t'=t}^{T} \gamma^{t'-t} r_{t'}^{(i)}\right)$$
+$$\nabla_\theta J(\theta) \approx \frac{1}{N} \sum_{i=1}^{N} \sum_{t=0}^{T-1} \gamma^t \nabla_\theta \log \pi_\theta(a_t^{(i)} | s_t^{(i)}) \cdot \left(\sum_{t'=t}^{T-1} \gamma^{t'-t} r_{t'}^{(i)}\right)$$
 
-当 $T$ 很大时，累计回报 $G_t = \sum_{t'=t}^{T} \gamma^{t'-t} r_{t'}$ 的方差极大。前面介绍的 Actor-Critic 和 GAE（Generalized Advantage Estimation）本质上都是为了缓解信用分配问题——用价值函数来"估计"每一步的贡献，而不是直接用高方差的累计回报。
+当 $T$ 很大时，累计回报 $G_t = \sum_{t'=t}^{T-1} \gamma^{t'-t} r_{t'}$ 可能包含许多随机奖励，方差也可能随之增大。前面介绍的 Actor-Critic 和 GAE（Generalized Advantage Estimation）本质上都是为了缓解信用分配问题——用价值函数来"估计"每一步的贡献，而不是直接用高方差的累计回报。
 
 ### 探索空间爆炸
 

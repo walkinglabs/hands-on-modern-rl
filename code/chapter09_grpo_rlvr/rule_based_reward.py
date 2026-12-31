@@ -17,94 +17,67 @@ How to run:
 """
 
 import re
+from fractions import Fraction
 
 
 # ==========================================
 # Part 1: Answer correctness check
 # ==========================================
+# Read a complete numeric answer. A prefix match would score "35/2" as 35.
+_MARKER = re.compile(
+    r"(?P<box>\\boxed\s*\{)|(?P<cn>(?:答案|结果)\s*(?:是|为|[:：])\s*[:：]?)"
+    r"|(?P<en>\b(?:the\s+)?answer\s*(?:is\b|:)\s*:?)|(?P<hash>####)",
+    re.IGNORECASE,
+)
+_NUMBER = r"[+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d{1,3})?"
+_ANSWER = re.compile(rf"({_NUMBER}(?:\s*/\s*{_NUMBER})?)")
+_UNITS = re.compile(r"(?:个(?:苹果|水果)?|本|页|支|米|公里|平方米|平方厘米|千米|元|只|瓶|颗|千克|小时|分钟|人|天|组)?")
+
+
+def extract_answer(response):
+    """Use the last explicit answer. An invalid final answer gets no fallback."""
+    markers = list(_MARKER.finditer(response))
+    if markers:
+        marker = markers[-1]
+        tail = response[marker.end():].strip()
+        if marker.lastgroup == "box":
+            value, end, _ = tail.partition("}")
+            return (value.strip() if end else None), "\\boxed{} extraction"
+        candidate = tail.splitlines()[0] if tail else ""
+        method = marker.lastgroup
+    else:
+        # Only trust a standalone result or the RHS of the final line.
+        candidate = response.strip().split("\n")[-1].rsplit("=", 1)[-1]
+        candidate = re.sub(r"^(?:所以[，,]?|therefore[,.]?)\s*", "", candidate, flags=re.I)
+        method = "final line"
+
+    candidate = candidate.strip().rstrip("。.!！").strip().strip("$").strip()
+    match = _ANSWER.match(candidate)
+    if not match or not _UNITS.fullmatch(candidate[match.end():].strip()):
+        return None, method
+    return match.group(), method
+
+
+def numeric_value(text):
+    """Parse a decimal, grouped number, scientific notation or simple fraction."""
+    text = str(text).strip()
+    if len(text) > 128 or not _ANSWER.fullmatch(text):
+        raise ValueError("Expected one numeric answer")
+    parts = [Fraction(part.strip().replace(",", "")) for part in text.split("/")]
+    return parts[0] if len(parts) == 1 else parts[0] / parts[1]
+
+
 def check_answer_correctness(response, ground_truth):
-    """
-    Extract the final answer from the model's response and compare it against the ground truth
-
-    Extraction rules:
-      1. Prefer extracting from \\boxed{...} (LaTeX format)
-      2. If there's no boxed answer, try to match patterns like "答案是..." ("the answer is..."),
-         "最终答案为..." ("the final answer is...")
-      3. Supports integers, decimals, fractions, percentages, negative numbers, etc.
-
-    Args:
-        response: the model-generated response text
-        ground_truth: the standard answer (string or number)
-    Returns:
-        dict: {
-            "score": float (0.0 or 1.0),
-            "extracted": str (the extracted answer),
-            "method": str (the extraction method used),
-            "correct": bool (whether it is correct),
-        }
-    """
-    extracted = None
-    method = "no answer extracted"
-
-    # Method 1: extract from \boxed{...}
-    boxed_match = re.search(r'\\boxed\{([^}]+)\}', response)
-    if boxed_match:
-        extracted = boxed_match.group(1).strip()
-        method = "\\boxed{} extraction"
-
-    # Method 2: match Chinese patterns like "答案是/为/：" ("the answer is/:")
-    if extracted is None:
-        cn_patterns = [
-            r'答案[是为：:]\s*([+-]?\d+\.?\d*)',       # "答案是 42" ("the answer is 42")
-            r'最终答案[是为：:]\s*([+-]?\d+\.?\d*)',    # "最终答案为 42" ("the final answer is 42")
-            r'结果[是为：:]\s*([+-]?\d+\.?\d*)',         # "结果是 42" ("the result is 42")
-            r'所以[，,]\s*(?:答案[是为])?\s*([+-]?\d+\.?\d*)',  # "所以答案是 42" ("so the answer is 42")
-        ]
-        for pattern in cn_patterns:
-            match = re.search(pattern, response)
-            if match:
-                extracted = match.group(1).strip()
-                method = "Chinese pattern match"
-                break
-
-    # Method 3: match English patterns like "The answer is ..."
-    if extracted is None:
-        en_patterns = [
-            r'[Tt]he answer is\s*([+-]?\d+\.?\d*)',
-            r'[Tt]herefore[,.]?\s*(?:the answer is\s*)?([+-]?\d+\.?\d*)',
-            r'[Ss]o the answer is\s*([+-]?\d+\.?\d*)',
-        ]
-        for pattern in en_patterns:
-            match = re.search(pattern, response)
-            if match:
-                extracted = match.group(1).strip()
-                method = "English pattern match"
-                break
-
-    # Method 4: extract the last standalone number (last resort)
-    if extracted is None:
-        all_numbers = re.findall(r'([+-]?\d+\.?\d*)', response)
-        if all_numbers:
-            extracted = all_numbers[-1]
-            method = "last number (fallback)"
-
-    # Compare the answers
-    correct = False
-    if extracted is not None:
-        try:
-            # Convert both to float for comparison, with tolerance
-            extracted_num = float(extracted)
-            truth_num = float(ground_truth)
-            correct = abs(extracted_num - truth_num) < 1e-6
-        except (ValueError, TypeError):
-            # If conversion to a number fails, do an exact string match
-            correct = str(extracted).strip() == str(ground_truth).strip()
-
-    score = 1.0 if correct else 0.0
-
+    """Compare the entire extracted answer to the numeric target."""
+    extracted, method = extract_answer(response)
+    try:
+        error = abs(numeric_value(extracted) - numeric_value(ground_truth))
+        correct = error < Fraction(1, 1_000_000)
+    except (ValueError, ZeroDivisionError):
+        correct = False
     return {
-        "score": score,
-        "extracted": extracted if extracted else "(not extracted)",
+        "score": float(correct),
+        "extracted": extracted,
         "method": method,
         "correct": correct,
     }

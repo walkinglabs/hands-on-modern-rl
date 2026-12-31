@@ -129,7 +129,7 @@ def compute_gae(
         advantages: advantage estimates
         returns:    target returns (used to train the Critic)
     """
-    advantages = []
+    advantages = [0.0] * len(rewards)
     gae = 0
 
     # Iterate backwards to compute GAE
@@ -141,7 +141,7 @@ def compute_gae(
         continuation = 0.0 if episode_ends[t] else 1.0
         gae = delta + gamma * lam * continuation * gae
 
-        advantages.insert(0, gae)
+        advantages[t] = gae
 
     advantages = torch.FloatTensor(advantages)
     returns = advantages + torch.FloatTensor(values)

@@ -20,13 +20,13 @@ $$
 
 This time the agent chose right and eventually received return $G=10$. As an analogy, if a basketball player makes a shot from a certain position, the coach will encourage the player to shoot more often from that position. Policy gradients do something similar.
 
-A common form of the policy gradient is
+For the objective discounted from the start of an episode, step $t$ contributes the following term. Sum over all steps to estimate the gradient from one trajectory.
 
 $$
-\nabla_\theta J(\theta) \approx G_t \nabla_\theta \log \pi_\theta(a_t\mid s_t).
+\widehat g_t = \gamma^t G_t \nabla_\theta \log \pi_\theta(a_t\mid s_t).
 $$
 
-It has two parts:
+After accounting for $\gamma^t$, two other factors remain.
 
 - $G_t$ (the cumulative return): how good the outcome was, which determines the strength and direction of the update.
 - $\nabla_\theta \log \pi_\theta(a_t\mid s_t)$ (the gradient of the log probability): how to adjust the parameters so that this action becomes more likely, or less likely, to occur.
@@ -60,7 +60,7 @@ The advantage function answers the question: **relative to the average level in 
 In policy gradients, we often replace $G_t$ with an advantage estimate $\hat{A}_t$, so the information about "how much better" or "how much worse" becomes more precise:
 
 $$
-\nabla_\theta J(\theta) \approx \hat{A}_t \nabla_\theta \log \pi_\theta(a_t\mid s_t).
+\widehat g_t = \gamma^t \hat{A}_t \nabla_\theta \log \pi_\theta(a_t\mid s_t).
 $$
 
 Replacing the raw return with the advantage function can greatly reduce the variance of the gradient estimate and make training more stable.
@@ -73,9 +73,9 @@ This page applied gradient tools to policy optimization:
 
 | Concept             | Formula                                                                      | Role                                              |
 | ------------------- | ---------------------------------------------------------------------------- | ------------------------------------------------- |
-| Policy gradient     | $\nabla_\theta J \approx G_t \nabla_\theta\log\pi_\theta(a_t\mid s_t)$       | Good outcomes increase the probability of actions |
+| Policy gradient     | $\widehat g_t = \gamma^t G_t \nabla_\theta\log\pi_\theta(a_t\mid s_t)$       | Good outcomes increase the probability of actions |
 | Advantage function  | $A(s,a)=R-V(s)$                                                              | Turns "absolute quality" into "relative quality"  |
-| Advantage weighting | $\nabla_\theta J \approx \hat{A}_t \nabla_\theta\log\pi_\theta(a_t\mid s_t)$ | Actions better than average are strengthened      |
+| Advantage weighting | $\widehat g_t = \gamma^t \hat{A}_t \nabla_\theta\log\pi_\theta(a_t\mid s_t)$ | Actions better than average are strengthened      |
 
 Policy gradients provide the direction, and advantage functions make the signal more precise. But one unresolved question remains: how large should each update step be? The next page discusses how PPO clipping and the Adam optimizer control update size.
 

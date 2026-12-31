@@ -16,13 +16,13 @@ $$
 
 这次智能体选了 right，并最终得到回报 $G=10$。打个比方：如果一个篮球运动员在某个位置投篮命中了，教练就会鼓励他多在那个位置出手——策略梯度做的事与此类似。
 
-策略梯度常见形式是：
+对于从回合起点折扣的目标，第 $t$ 步对梯度估计的贡献如下。把所有步的贡献相加，得到一条轨迹的估计。
 
 $$
-\nabla_\theta J(\theta) \approx G_t \nabla_\theta \log \pi_\theta(a_t\mid s_t).
+\widehat g_t = \gamma^t G_t \nabla_\theta \log \pi_\theta(a_t\mid s_t).
 $$
 
-它可以拆成两部分：
+看清时间权重后，再看另外两个因子。
 
 - $G_t$（累计回报）：这次结果好不好，决定更新的力度和方向。
 - $\nabla_\theta \log \pi_\theta(a_t\mid s_t)$（对数概率的梯度）：怎样调整参数才能让这个动作更可能（或更不可能）发生。
@@ -56,7 +56,7 @@ $$
 策略梯度中常把 $G_t$ 换成优势估计 $\hat{A}_t$，这样"好多少"或"差多少"的信息更精确：
 
 $$
-\nabla_\theta J(\theta) \approx \hat{A}_t \nabla_\theta \log \pi_\theta(a_t\mid s_t).
+\widehat g_t = \gamma^t \hat{A}_t \nabla_\theta \log \pi_\theta(a_t\mid s_t).
 $$
 
 用优势函数替代原始回报，能显著降低梯度估计的方差，让训练过程更稳定。
@@ -69,9 +69,9 @@ $$
 
 | 概念     | 公式                                                                         | 作用                       |
 | -------- | ---------------------------------------------------------------------------- | -------------------------- |
-| 策略梯度 | $\nabla_\theta J \approx G_t \nabla_\theta\log\pi_\theta(a_t\mid s_t)$       | 好结果对应动作概率上升     |
+| 策略梯度 | $\widehat g_t = \gamma^t G_t \nabla_\theta\log\pi_\theta(a_t\mid s_t)$       | 好结果对应动作概率上升     |
 | 优势函数 | $A(s,a)=R-V(s)$                                                              | 把"绝对好坏"变成"相对好坏" |
-| 优势加权 | $\nabla_\theta J \approx \hat{A}_t \nabla_\theta\log\pi_\theta(a_t\mid s_t)$ | 相对平均更好的动作被加强   |
+| 优势加权 | $\widehat g_t = \gamma^t \hat{A}_t \nabla_\theta\log\pi_\theta(a_t\mid s_t)$ | 相对平均更好的动作被加强   |
 
 策略梯度给出了方向，优势函数让信号更精确。但还有一个悬而未决的问题：每次更新应该走多大步？下一篇讨论 PPO 裁剪和 Adam 优化器如何控制更新幅度。
 

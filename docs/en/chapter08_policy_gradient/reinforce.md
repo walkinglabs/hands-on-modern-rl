@@ -99,19 +99,22 @@ But how do we compute $\nabla_\theta J(\theta)$? The objective contains an expec
 
 This is exactly where the policy gradient theorem enters. In 1992, Williams showed in the REINFORCE paper that the seemingly intractable gradient $\nabla_\theta J(\theta)$ can be rewritten into a form that can be estimated by sampling. [^1] Sutton and colleagues later generalized and systematized this result in 2000. [^2]
 
-$$\nabla_\theta J(\theta) = \mathbb{E}_{\pi_\theta} \left[ \sum_t \nabla_\theta \log \pi_\theta(a_t | s_t) \cdot G_t \right]$$
+The objective $J$ discounts rewards from the start of the episode. For an episode of $T$ steps, $G_t=\sum_{k=t}^{T-1}\gamma^{k-t}r_k$ discounts from step $t$. Multiplying by $\gamma^t$ puts the contribution of that step on the same time scale as $J$.
+
+$$\nabla_\theta J(\theta) = \mathbb{E}_{\tau\sim\pi_\theta} \left[ \sum_{t=0}^{T-1} \gamma^t \nabla_\theta \log \pi_\theta(a_t \mid s_t) \cdot G_t \right]$$
 
 Let's unpack it term by term:
 
-| Symbol                                      | Role                 | Meaning                                                                                 |
-| ------------------------------------------- | -------------------- | --------------------------------------------------------------------------------------- |
-| $\nabla_\theta$                             | Take gradient        | Which direction should we change the parameters?                                        |
-| $\log \pi_\theta(a_t \| s_t)$               | Log probability      | Under state $s_t$, the log-probability of choosing action $a_t$                         |
-| $\nabla_\theta \log \pi_\theta(a_t \| s_t)$ | Gradient of log-prob | How do parameters change the probability of choosing this action?                       |
-| $G_t$                                       | Return               | Total reward from time $t$ to the end — "how many points did we get after this action?" |
-| Outer $\mathbb{E}$                          | Expectation          | "Run many episodes and average" — approximated by sampling                              |
+| Symbol                                      | Role                 | Meaning                                                                 |
+| ------------------------------------------- | -------------------- | ----------------------------------------------------------------------- |
+| $\nabla_\theta$                             | Take gradient        | Which direction should we change the parameters?                        |
+| $\log \pi_\theta(a_t \| s_t)$               | Log probability      | Under state $s_t$, the log-probability of choosing action $a_t$         |
+| $\nabla_\theta \log \pi_\theta(a_t \| s_t)$ | Gradient of log-prob | How do parameters change the probability of choosing this action?       |
+| $G_t$                                       | Return               | Discounted from step $t$, with unit weight on the current reward        |
+| $\gamma^t$                                  | Time weight          | Discounts the contribution of step $t$ back to the start of the episode |
+| Outer $\mathbb{E}$                          | Expectation          | "Run many episodes and average" — approximated by sampling              |
 
-In one sentence: **if an action leads to a good outcome (large $G_t$), increase the probability of taking it again; if it leads to a bad outcome (small $G_t$), decrease that probability.**
+For example, $r_2$ has weight $\gamma$ in $G_1$. The outer factor $\gamma^1$ at step 1 brings that weight to $\gamma^2$, exactly as in the objective. For $\gamma=1$, every outer weight is one.
 
 ### Numerical Example: Gradient Computation in a Bandit Setting
 
@@ -193,13 +196,13 @@ Suppose the log-probability gradient values at each step are:
 | 1    | $\log \pi_\theta(\text{left}\mid s_1) = -0.7$  | $[-0.2, 0.4]$                               | $4.7$  |
 | 2    | $\log \pi_\theta(\text{right}\mid s_2) = -0.3$ | $[0.1, 0.2]$                                | $3$    |
 
-The gradient contribution from each step:
+The three weights $\gamma^t G_t$ are $5.23$, $0.9\times4.7=4.23$, and $0.9^2\times3=2.43$. Multiplying each score by its weight gives
 
 $$
 \begin{aligned}
-\text{Step 0:} \quad \nabla_\theta \log \pi_\theta(a_0|s_0) \cdot G_0 &= [0.3, -0.1] \times 5.23 = [1.569, -0.523], \\
-\text{Step 1:} \quad \nabla_\theta \log \pi_\theta(a_1|s_1) \cdot G_1 &= [-0.2, 0.4] \times 4.7 = [-0.94, 1.88], \\
-\text{Step 2:} \quad \nabla_\theta \log \pi_\theta(a_2|s_2) \cdot G_2 &= [0.1, 0.2] \times 3 = [0.3, 0.6].
+\gamma^0 G_0 \nabla_\theta \log \pi_\theta(a_0\mid s_0) &= 5.23 \times [0.3, -0.1] = [1.569, -0.523], \\
+\gamma^1 G_1 \nabla_\theta \log \pi_\theta(a_1\mid s_1) &= 4.23 \times [-0.2, 0.4] = [-0.846, 1.692], \\
+\gamma^2 G_2 \nabla_\theta \log \pi_\theta(a_2\mid s_2) &= 2.43 \times [0.1, 0.2] = [0.243, 0.486].
 \end{aligned}
 $$
 
@@ -207,17 +210,17 @@ The gradient estimate from this single trajectory is the sum of the three:
 
 $$
 \begin{aligned}
-\sum_t \nabla_\theta \log \pi_\theta(a_t|s_t) \cdot G_t &= [1.569, -0.523] + [-0.94, 1.88] + [0.3, 0.6] \\
-&= [1.569 - 0.94 + 0.3,\ -0.523 + 1.88 + 0.6] \\
-&= [0.929,\ 1.957].
+\sum_t \gamma^t G_t \nabla_\theta \log \pi_\theta(a_t\mid s_t)
+&= [1.569 - 0.846 + 0.243,\ -0.523 + 1.692 + 0.486] \\
+&= [0.966,\ 1.655].
 \end{aligned}
 $$
 
-If $\alpha = 0.01$, the parameter update is $\theta \leftarrow \theta + 0.01 \times [0.929,\ 1.957]$. Step 1 contributes the most (with $G_1=4.7$ and a relatively large gradient component of $0.4$), indicating that the decision "choose left in $s_1$" has a prominent contribution to the final return, so the parameters will move in the direction of increasing the probability of choosing left in $s_1$.
+With $\alpha=0.01$, this trajectory gives the parameter increment $0.01\times[0.966,1.655]=[0.00966,0.01655]$. With multiple independent trajectories, average their gradient estimates.
 
 ### The Log-Derivative Trick
 
-Why don't we write something like $\nabla_\theta \pi_\theta(a_t|s_t) \cdot G_t$, and instead introduce a $\log$?
+Why don't we write something like $\gamma^t \nabla_\theta \pi_\theta(a_t|s_t) \cdot G_t$, and instead introduce a $\log$?
 
 This is a mathematical technique known as the **log-derivative trick**. By the chain rule:
 
@@ -258,21 +261,34 @@ The two actions have the same probability gradient ($0.01$), but the low-probabi
 
 The gradient of the objective differentiates through the trajectory distribution:
 
-$$\nabla_\theta J(\theta) = \nabla_\theta \sum_{\tau} P(\tau; \theta) \sum_t r_t(\tau)$$
+$$\nabla_\theta J(\theta) = \nabla_\theta \sum_{\tau} P(\tau; \theta) \sum_{k=0}^{T-1}\gamma^k r_k(\tau)$$
 
 Here $\tau = (s_0, a_0, s_1, a_1, \ldots)$ denotes a trajectory, and $P(\tau; \theta)$ is the probability that policy $\pi_\theta$ generates trajectory $\tau$. The gradient can only act on $P(\tau; \theta)$, since the reward does not depend on $\theta$:
 
-$$\nabla_\theta J(\theta) = \sum_{\tau} \nabla_\theta P(\tau; \theta) \sum_t r_t(\tau)$$
+$$\nabla_\theta J(\theta) = \sum_{\tau} \nabla_\theta P(\tau; \theta) \sum_{k=0}^{T-1}\gamma^k r_k(\tau)$$
 
 The key step is the identity $\nabla_\theta P = P \cdot \nabla_\theta \log P$:
 
-$$\nabla_\theta J(\theta) = \sum_{\tau} P(\tau; \theta) \left( \nabla_\theta \log P(\tau; \theta) \right) \sum_t r_t(\tau)$$
+$$\nabla_\theta J(\theta) = \sum_{\tau} P(\tau; \theta) \left( \nabla_\theta \log P(\tau; \theta) \right) \sum_{k=0}^{T-1}\gamma^k r_k(\tau)$$
 
-The trajectory probability factorizes as $P(\tau; \theta) = \prod_t \pi_\theta(a_t|s_t) \cdot P(s_{t+1}|s_t, a_t)$. Taking logs and differentiating with respect to $\theta$, the environment transition probability $P(s'|s,a)$ disappears because it does not depend on $\theta$, leaving only the policy terms:
+Assume that the initial distribution $\rho_0$, transitions, and reward mechanism are independent of $\theta$. The trajectory probability factors as $P(\tau;\theta)=\rho_0(s_0)\prod_t\pi_\theta(a_t\mid s_t)P(s_{t+1}\mid s_t,a_t)$. Only the policy terms remain after taking logs and differentiating.
 
 $$\nabla_\theta \log P(\tau; \theta) = \sum_t \nabla_\theta \log \pi_\theta(a_t|s_t)$$
 
-Substituting back into the expectation yields the policy gradient theorem. The most elegant aspect of this derivation is that the environment dynamics — the state transition probabilities — cancel out during differentiation. This means policy gradients **do not need a model of the environment**, which is the fundamental reason they are much more flexible than dynamic programming approaches.
+Condition on the history $h_t$ just before choosing the action. Earlier rewards are then fixed, and the conditional mean of the score is zero.
+
+$$
+\mathbb{E}\!\left[\nabla_\theta\log\pi_\theta(a_t\mid s_t)\mid h_t\right]
+=\nabla_\theta\sum_a\pi_\theta(a\mid s_t)=0.
+$$
+
+Thus every past reward contributes zero in expectation. For action $a_t$ the remaining reward weight is
+
+$$
+\sum_{k=t}^{T-1}\gamma^k r_k
+=\gamma^t\sum_{k=t}^{T-1}\gamma^{k-t}r_k
+=\gamma^t G_t.
+$$
 
 </details>
 
@@ -281,23 +297,25 @@ Substituting back into the expectation yields the policy gradient theorem. The m
 The policy gradient theorem gives us the form of the gradient. **REINFORCE** is the most straightforward implementation of the theorem: it uses [Monte Carlo sampling](../chapter03_mdp/dp-mc-td) to estimate the expectation. The algorithm flow is:
 
 1. Run one full episode with the current policy $\pi_\theta$, recording state, action, and reward at each step.
-2. For each time step, compute the return from that step until the end of the episode: $G_t = \sum_{k=t}^{T} \gamma^{k-t} r_k$.
-3. Estimate the gradient with samples: $\nabla_\theta J \approx \sum_t \nabla_\theta \log \pi_\theta(a_t|s_t) \cdot G_t$.
+2. For each time step, compute the return from that step until the end of the episode: $G_t = \sum_{k=t}^{T-1} \gamma^{k-t} r_k$.
+3. Weight each return by $\gamma^t$ to estimate the gradient from the sampled episode $\nabla_\theta J \approx \sum_t \gamma^t \nabla_\theta \log \pi_\theta(a_t|s_t) \cdot G_t$.
 4. Update parameters along the gradient: $\theta \leftarrow \theta + \alpha \nabla_\theta J$.
 
-In PyTorch, the core update can be written in one line:
+Step $t$ contributes the following term to the PyTorch loss.
 
 ```python
-loss = -log_prob * G_t  # minus sign because PyTorch does gradient descent (minimize) by default, while we want ascent (maximize)
+loss_t = -(gamma ** t) * log_prob * G_t
 ```
 
-A full multi-step version:
+A single backward pass computes the loss for one trajectory. The return accumulates backward, while the exponent $t$ always counts from the start of the episode.
 
 ```python
 # REINFORCE core (multi-step version)
-for t in range(len(rewards)):
-    G_t = sum(gamma ** k * rewards[t + k] for k in range(len(rewards) - t))
-    loss += -log_probs[t] * G_t
+loss = 0.0
+G_t = 0.0
+for t in reversed(range(len(rewards))):
+    G_t = rewards[t] + gamma * G_t
+    loss = loss - (gamma ** t) * log_probs[t] * G_t
 
 optimizer.zero_grad()
 loss.backward()
@@ -344,34 +362,34 @@ Summary:
 
 **Step 2: Compute the gradient estimate.**
 
-Each step's gradient term is $\nabla_\theta \log \pi_\theta(a_t|s_t) \cdot G_t$. In PyTorch, `log_prob` is $\log \pi_\theta(a_t|s_t)$, and autograd handles the gradient. Here we only look at the scalar loss construction:
+Autograd differentiates each action log probability. Substituting the values from the table with the same weights $5.23$, $4.23$, and $2.43$ gives
 
 $$
 \begin{aligned}
-\text{loss} &= -\sum_{t=0}^{2} \log \pi_\theta(a_t|s_t) \cdot G_t \\
-&= -(\log \pi_\theta(\text{right}|s_0) \cdot G_0 + \log \pi_\theta(\text{left}|s_1) \cdot G_1 + \log \pi_\theta(\text{right}|s_2) \cdot G_2) \\
-&= -((-0.4) \times 5.23 + (-0.7) \times 4.7 + (-0.3) \times 3) \\
-&= -(−2.092 + (−3.29) + (−0.9)) \\
-&= -(-6.282) \\
-&= 6.282.
+\text{loss} &= -\sum_{t=0}^{2} \gamma^t \log \pi_\theta(a_t\mid s_t) G_t \\
+&= -\bigl((-0.4)\times5.23+(-0.7)\times4.23+(-0.3)\times2.43\bigr) \\
+&= 2.092 + 2.961 + 0.729 \\
+&= 5.782.
 \end{aligned}
 $$
 
 **Step 3: Backpropagation and parameter update.**
 
-`loss.backward()` computes $\nabla_\theta \text{loss}$. Since $\text{loss} = -\sum_t \log \pi_\theta(a_t|s_t) \cdot G_t$, we have
+Treat the sampled returns as constants. The gradient computed by `loss.backward()` is
 
 $$
-\nabla_\theta \text{loss} = -\sum_t \nabla_\theta \log \pi_\theta(a_t|s_t) \cdot G_t.
+\nabla_\theta \text{loss} = -\sum_t \gamma^t \nabla_\theta \log \pi_\theta(a_t|s_t) \cdot G_t.
 $$
 
 `optimizer.step()` executes $\theta \leftarrow \theta - \alpha \cdot \nabla_\theta \text{loss}$ (PyTorch defaults to gradient descent). The two negatives cancel:
 
 $$
-\theta \leftarrow \theta - \alpha \cdot \left(-\sum_t \nabla_\theta \log \pi_\theta(a_t|s_t) \cdot G_t\right) = \theta + \alpha \sum_t \nabla_\theta \log \pi_\theta(a_t|s_t) \cdot G_t.
+\theta \leftarrow \theta + \alpha \sum_t \gamma^t G_t \nabla_\theta \log \pi_\theta(a_t\mid s_t).
 $$
 
-This is exactly gradient ascent. This round of updates moves the parameters in the direction of increasing the probability of high-return actions.
+**Comparing with the experiment.** The derivation sums contributions over one episode. The CartPole experiment averages steps uniformly and discounts only inside $G_t$. When $\gamma<1$, dropping the outer factor $\gamma^t$ changes the relative weights of different steps and can even reverse the update direction. Sampling from a discounted visitation distribution already accounts for these time weights. See [Is the Policy Gradient a Gradient?](https://arxiv.org/abs/1906.07073).
+
+For example, let two independent actions $a_0,a_1$ each equal 1 with probability $p$ and 0 otherwise. With $r_0=-3a_0$, $r_1=4a_1$, and $\gamma=0.5$, the objective is $J(p)=-3p+0.5\times4p=-p$. Its derivative is $-1$. Without the outer discount, the expected update is $-3+4=+1$ because the second action gets full weight.
 
 ### A Minimal Example: Multi-Armed Bandits
 

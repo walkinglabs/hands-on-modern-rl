@@ -9,9 +9,10 @@ Core algorithmic idea:
     probability increased); otherwise it should be "suppressed" (its
     probability decreased).
 
-REINFORCE formula:
-    grad J(theta) ~= sum_t [grad log pi(a_t|s_t)] * G_t
-    where G_t is the discounted cumulative return starting from time step t
+For the expected return discounted from the start of an episode:
+    grad J(theta) ~= sum_t gamma**t * grad log pi(a_t|s_t) * G_t
+    G_t discounts rewards relative to t. This CartPole experiment averages
+    steps uniformly and uses gamma only inside G_t.
 
 How to run:
     python reinforce_cartpole.py
@@ -92,14 +93,11 @@ def compute_returns(rewards, gamma=0.99):
     Returns:
         returns: list of discounted cumulative returns at each step
     """
-    returns = []
-    G = 0  # Cumulative return
-
-    # Iterate from back to front, using the recurrence G_t = r_t + gamma * G_{t+1}
-    for reward in reversed(rewards):
-        G = reward + gamma * G
-        returns.insert(0, G)  # Insert at the head of the list to preserve time order
-
+    returns = [0.0] * len(rewards)
+    G = 0.0
+    for t in reversed(range(len(rewards))):
+        G = rewards[t] + gamma * G
+        returns[t] = G
     return returns
 
 
@@ -163,12 +161,11 @@ def train_one_episode(policy, optimizer, states, actions, returns):
     """
     The core of REINFORCE: update the network parameters using the policy gradient formula
 
-    Loss function = - sum_t [log pi(a_t|s_t) * G_t]
+    Loss = -mean_t [log pi(a_t|s_t) * G_t]
 
-    The gradient of this loss function is exactly equal to the policy gradient:
-    grad(loss) = - sum_t [grad log pi(a_t|s_t) * G_t] = -grad J(theta)
-
-    So minimizing loss = maximizing J(theta) (the expected return)
+    This updates the policy using a uniform average over steps. Estimating
+    the discounted episode gradient would require a sum with an additional
+    gamma**t weight on each term, starting at t = 0 in every episode.
 
     Args:
         policy: policy network
@@ -192,10 +189,8 @@ def train_one_episode(policy, optimizer, states, actions, returns):
     action_probs = probs.gather(1, actions_tensor.unsqueeze(1)).squeeze(1)
     log_probs = torch.log(action_probs + 1e-8)  # Add a small constant to avoid log(0)
 
-    # Policy gradient loss: -log pi(a_t|s_t) * G_t
-    # Intuition:
-    #   If G_t > 0 (a good outcome), -log_prob * G_t < 0, so gradient descent increases log_prob -> increases the probability
-    #   If G_t < 0 (a bad outcome), -log_prob * G_t > 0, so gradient descent decreases log_prob -> decreases the probability
+    # The derivative with respect to log_probs[t] is -G_t / len(returns).
+    # A positive return therefore favors increasing that log probability.
     loss = -(log_probs * returns_tensor).mean()
 
     # Backward pass + parameter update

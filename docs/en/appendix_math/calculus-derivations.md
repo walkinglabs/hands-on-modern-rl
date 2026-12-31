@@ -14,12 +14,11 @@ So far, we have been using the conclusion of policy gradients. Now let us see ho
 
 $$
 \nabla_\theta J(\theta)
-=\mathbb{E}_\pi[
-G_t\nabla_\theta\log\pi_\theta(a_t\mid s_t)
-].
+=\mathbb{E}_{\tau\sim\pi_\theta}\left[\sum_{t=0}^{T-1}
+\gamma^t G_t\nabla_\theta\log\pi_\theta(a_t\mid s_t)\right].
 $$
 
-Here $\mathbb{E}_\pi[\cdot]$ means "the expectation when sampling according to policy $\pi$". In other words, it is a weighted average over all possible state-action pairs, where the weights are the probabilities with which the policy chooses each action. The key to deriving this formula is a simple identity:
+Here $J(\theta)=\mathbb E[G_0]$ and $G_t=\sum_{k=t}^{T-1}\gamma^{k-t}r_k$. The expectation covers whole trajectories. The outer factor $\gamma^t$ discounts the contribution at step $t$ back to the start. First recall the log-derivative identity.
 
 $$
 \nabla_\theta \log \pi_\theta(a\mid s)
@@ -36,61 +35,57 @@ $$
 \pi_\theta(a\mid s)\nabla_\theta\log\pi_\theta(a\mid s).
 $$
 
-The benefit of this transformation is that directly differentiating $\pi_\theta$ is often hard, while the gradient of $\log\pi_\theta$ is usually much simpler. Next, substitute this trick into the objective function. In a discrete action space, the objective can be written as
+To see how a decision affects later rewards, assume the initial state distribution, transitions, and reward mechanism are independent of $\theta$, with $V_T^\pi=0$. Write $\pi=\pi_\theta$. Averaging over discrete actions at step $t$ gives
 
 $$
-J(\theta)=\sum_a \pi_\theta(a\mid s)Q^\pi(s,a).
+V_t^\pi(s)=\sum_a \pi_\theta(a\mid s)Q_t^\pi(s,a).
 $$
 
-When taking the gradient with respect to the parameters, $Q^\pi(s,a)$ does not depend on $\theta$; only $\pi_\theta$ contains $\theta$:
+Even when the current action is fixed, the policy chooses later actions. Thus $Q_t^\pi$ generally depends on $\theta$. The product rule gives two terms.
 
 $$
+\nabla_\theta V_t^\pi(s)
+=\underbrace{\sum_a \nabla_\theta\pi_\theta(a\mid s)Q_t^\pi(s,a)}_{g_t(s)}
++\sum_a\pi_\theta(a\mid s)\nabla_\theta Q_t^\pi(s,a).
+$$
+
+The first term $g_t(s)$ accounts for changes in the current action probabilities. The second carries the effect of future decisions. The Bellman equation gives
+
+$$
+\begin{aligned}
+Q_t^\pi(s,a)&=\mathbb E[r_t+\gamma V_{t+1}^\pi(s_{t+1})\mid s_t=s,a_t=a],\\
+\nabla_\theta Q_t^\pi(s,a)&=\gamma\mathbb E[\nabla_\theta V_{t+1}^\pi(s_{t+1})\mid s_t=s,a_t=a].
+\end{aligned}
+$$
+
+Substitute this expression and average over actions drawn from the current policy. This gives a recursion over time.
+
+$$
+\nabla_\theta V_t^\pi(s)
+=g_t(s)+\gamma\,\mathbb E_\pi[\nabla_\theta V_{t+1}^\pi(s_{t+1})\mid s_t=s].
+$$
+
+Starting from the initial distribution, each step contributes one more factor of $\gamma$. The terminal gradient is zero. Apply the log-derivative identity to $g_t$ to obtain the finite-episode form of the [policy gradient theorem of Sutton et al.](https://papers.nips.cc/paper/1999/file/464d828b85b0bed98e80ade0a5c43b0f-Paper.pdf#page=6).
+
+$$
+\begin{aligned}
 \nabla_\theta J(\theta)
-=\sum_a \nabla_\theta\pi_\theta(a\mid s)Q^\pi(s,a).
+&=\mathbb E_\pi\left[\sum_{t=0}^{T-1}\gamma^t g_t(s_t)\right]\\
+&=\mathbb E_\pi\left[\sum_{t=0}^{T-1}\gamma^t
+\nabla_\theta\log\pi_\theta(a_t\mid s_t)Q_t^\pi(s_t,a_t)\right].
+\end{aligned}
 $$
 
-Substitute the log-derivative trick and replace $\nabla_\theta\pi_\theta$:
+Check the second term in a two-step episode. The first reward is zero and either action leads to the same state. The second action earns 1 with probability $p$ and 0 otherwise. With $\gamma=0.9$, both first-step actions have value $0.9p$, so $g_0=0$. Ignoring later decisions would give a zero gradient. In fact $J(p)=0.9p$ and its derivative is $0.9$, entirely from the second step.
+
+The conditional expectation of $G_t$ given the state and action is $Q_t^\pi$, which gives the opening formula. After subtracting an action-independent baseline, we can estimate an update from a single trajectory using advantages.
 
 $$
-\nabla_\theta J(\theta)
-=\sum_a
-\pi_\theta(a\mid s)
-\nabla_\theta\log\pi_\theta(a\mid s)
-Q^\pi(s,a).
+\widehat g=\sum_{t=0}^{T-1}\gamma^t
+\nabla_\theta\log\pi_\theta(a_t\mid s_t)\hat A_t.
 $$
 
-Look carefully at this summation. Every term contains $\pi_\theta(a\mid s)$ as a weight. This is exactly a weighted average when sampling according to the policy, that is, an expectation:
-
-$$
-\nabla_\theta J(\theta)
-=
-\mathbb{E}_{a\sim\pi_\theta(\cdot\mid s)}
-[
-\nabla_\theta\log\pi_\theta(a\mid s)Q^\pi(s,a)
-].
-$$
-
-The expression above considers only one state. If we take a weighted average over all states, where $d^\pi(s)$ is the frequency of visiting state $s$ under policy $\pi$, we obtain the full policy gradient theorem:
-
-$$
-\nabla_\theta J(\theta)
-=
-\mathbb{E}_\pi[
-\nabla_\theta\log\pi_\theta(a_t\mid s_t)Q^\pi(s_t,a_t)
-].
-$$
-
-In practical algorithms, $Q^\pi(s_t,a_t)$ is difficult to know exactly, so it is commonly replaced by a sampled cumulative return $G_t$ or an advantage estimate $\hat{A}_t$:
-
-$$
-\nabla_\theta J(\theta)
-\approx
-\mathbb{E}_\pi[
-\nabla_\theta\log\pi_\theta(a_t\mid s_t)\hat{A}_t
-].
-$$
-
-This is the shared gradient structure behind algorithms such as REINFORCE, Actor-Critic, and PPO.
+In the sampled loss, treat returns as constants and differentiate the log probabilities. The sum over time already accounts for the influence of later decisions.
 
 ---
 

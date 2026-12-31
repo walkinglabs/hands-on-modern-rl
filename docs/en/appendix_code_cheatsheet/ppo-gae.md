@@ -18,16 +18,21 @@ PPO is the most frequently tested algorithm in LLM RL interviews. Interviewers t
 - `advantage_t`: accumulated advantage $\hat{A}_t$, computed backward
 - `gamma` ($\gamma$): discount factor, controls how far ahead we look
 - `lambda` ($\lambda$): bias-variance tradeoff; $\lambda=0$ reduces to TD(0), $\lambda=1$ to Monte-Carlo
-- `done_t`: episode-end flag, cuts the recursion across episodes
+- `terminated_t` marks a true terminal state. Only then is the next value zero.
+- `done_t` ($d_t$) marks either termination or truncation. Both stop GAE at a reset.
+
+Save `next_values[t]` from the observation returned by `step`, before resetting the environment. If an unfinished rollout ends at the batch boundary, keep that final value and start the backward recursion with zero future advantage.
 
 ### One-Line Memory
 
-> Sweep backward: $\hat{A}_t = \delta_t + \gamma\lambda \hat{A}_{t+1}$.
+> Sweep backward: $\hat{A}_t = \delta_t + \gamma\lambda(1-d_t)\hat{A}_{t+1}$.
 
 ### Pseudocode
 
 ```
-delta_t     = reward_t + gamma * value_{t+1} * (1 - done_t) - value_t
+done_t      = terminated_t or truncated_t
+next_value  = 0 if terminated_t else V(next_obs_t)
+delta_t     = reward_t + gamma * next_value - value_t
 advantage_t = delta_t + gamma * lambda * (1 - done_t) * advantage_{t+1}
 return_t    = advantage_t + value_t
 ```
@@ -39,10 +44,10 @@ $\lambda = 0$ uses only one-step TD (low variance, high bias); $\lambda = 1$ sum
 ```python
 import numpy as np
 
-def compute_gae(rewards, values, dones, gamma=0.99, lam=0.95):
+def compute_gae(rewards, values, next_values, dones, gamma=0.99, lam=0.95):
     """
     rewards: [T]
-    values:  [T+1]  (last element is the bootstrap value)
+    values, next_values: [T]
     dones:   [T]
     """
     T = len(rewards)
@@ -50,11 +55,11 @@ def compute_gae(rewards, values, dones, gamma=0.99, lam=0.95):
     last_adv = 0.0
 
     for t in reversed(range(T)):
-        delta = rewards[t] + gamma * values[t + 1] * (1 - dones[t]) - values[t]
-        last_adv = delta + gamma * lam * (1 - dones[t]) * last_adv
+        delta = rewards[t] + gamma * next_values[t] - values[t]
+        last_adv = delta + gamma * lam * (not dones[t]) * last_adv
         advantages[t] = last_adv
 
-    returns = advantages + values[:T]
+    returns = advantages + values
     return advantages, returns
 ```
 
@@ -63,22 +68,22 @@ def compute_gae(rewards, values, dones, gamma=0.99, lam=0.95):
 ```python
 import torch
 
-def compute_gae(rewards, values, dones, gamma=0.99, lam=0.95):
+def compute_gae(rewards, values, next_values, dones, gamma=0.99, lam=0.95):
     """
     rewards: [B, T]
-    values:  [B, T+1]
+    values, next_values: [B, T]
     dones:   [B, T]
     """
     B, T = rewards.shape
     advantages = torch.zeros_like(rewards)
-    last_adv = torch.zeros(B)
+    last_adv = rewards.new_zeros(B)
 
     for t in reversed(range(T)):
-        delta = rewards[:, t] + gamma * values[:, t + 1] * (1 - dones[:, t]) - values[:, t]
-        last_adv = delta + gamma * lam * (1 - dones[:, t]) * last_adv
+        delta = rewards[:, t] + gamma * next_values[:, t] - values[:, t]
+        last_adv = delta + gamma * lam * (~dones[:, t].bool()) * last_adv
         advantages[:, t] = last_adv
 
-    returns = advantages + values[:, :T]
+    returns = advantages + values
     return advantages, returns
 ```
 
@@ -212,5 +217,5 @@ A minus sign precedes entropy: maximizing entropy is equivalent to subtracting i
 | Advantages not normalized     | In practice, advantages are usually normalized within a batch (mean 0, std 1).                                |
 | GAE direction                 | Must be computed backward, starting from the last timestep.                                                   |
 | Missing `done` masking in GAE | When `done=1`, cut the recursion: multiply by `gamma * lambda * (1-done)`.                                    |
-| Missing bootstrap value       | `values` should have length `T+1`; the last value is the bootstrap.                                           |
+| Value bootstrap               | `next_values[t]` uses the pre-reset observation and is zero at true termination                               |
 | Wrong entropy sign            | `- ent_coeff * entropy` (entropy is positive; the minus sign in the loss encourages higher entropy).          |

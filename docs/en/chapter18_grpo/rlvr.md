@@ -23,6 +23,8 @@ python rule_based_reward.py
 python grpo_math_reasoning.py
 ```
 
+The training script checks the final answer as a whole. For a target of 35, neither `35/2` nor `35,000` earns credit. A correct answer earns 0.9, plus 0.1 for a step marker. Both count as correct for accuracy. The boxed-answer example below uses a separate binary reward to illustrate outcome verification.
+
 The first script checks reward behavior without a model. The second script requires model dependencies and compute; its result must be evaluated on held-out problems.
 
 ## 15.3.1 The Core Idea of RLVR
@@ -144,18 +146,15 @@ Concretely:
 The "verifiable" part of RLVR lives in the verifier. A math verifier does two things: extract the final answer from the model output and compare it with the ground truth.
 
 ```python
-import re
-
 def extract_boxed_answer(text: str) -> str | None:
     """Extract the answer inside \\boxed{...} from model output.
 
     The model is trained to mark the final answer with \\boxed{} at the end
     of its reasoning process. If extraction fails, return None (reward = 0).
     """
-    match = re.search(r"\\boxed\{([^}]*)\}", text)
-    if match:
-        return match.group(1).strip()
-    return None
+    _, marker, tail = text.rpartition(r"\boxed{")
+    answer, end, _ = tail.partition("}")
+    return answer.strip() if marker and end and "{" not in answer else None
 
 def grade_answer(predicted: str, ground_truth: str) -> bool:
     """Judge whether the predicted answer is correct.
@@ -168,7 +167,7 @@ def grade_answer(predicted: str, ground_truth: str) -> bool:
     ground_truth = ground_truth.strip().replace(" ", "")
     if predicted == ground_truth:
         return True
-    # Try numerical comparison, such as "22/7" vs "3.1428...".
+    # For example, 42 and 42.0 represent the same number.
     try:
         return abs(float(predicted) - float(ground_truth)) < 1e-6
     except ValueError:

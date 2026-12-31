@@ -34,7 +34,7 @@ test(
         .split('\n')
         .filter((entry) => entry.endsWith('.xhtml'))
 
-      const phrase = '给定状态直接输出动作'
+      const phrase = '用采样来估计梯度'
       let targetLine = ''
       for (const entry of entries) {
         const xhtml = execFileSync('unzip', ['-p', epubPath, entry], {
@@ -47,7 +47,12 @@ test(
       }
 
       assert.ok(targetLine, `expected an XHTML line containing: ${phrase}`)
-      assert.doesNotMatch(targetLine, /\$a = \\pi\(s\)\$/)
+      assert.doesNotMatch(targetLine, /\$/)
+      // The time weight must appear both on its own and in the gradient.
+      const timeWeights = targetLine.match(
+        /<msup><mi>γ<\/mi><mi>t<\/mi><\/msup>/g
+      )
+      assert.equal(timeWeights?.length, 2)
       assert.equal((targetLine.match(/<math\b/g) || []).length, 2)
       assert.match(targetLine, /<\/math><\/li>$/)
     } finally {

@@ -5,7 +5,7 @@
 ::: tip 本节前置知识
 本节会从策略梯度更新一步步推到 PPO-Clip。为了读得更顺，最好已经见过以下概念；如果不熟，可以先读本节末尾的[附录](#从零推导策略梯度与优势函数)，再回到正文：
 
-- **策略梯度定理**：$\nabla_\theta J(\theta) = \mathbb{E}_t[\nabla_\theta \log \pi_\theta(a_t\mid s_t)\hat{A}_t]$
+- **策略梯度定理**：$\nabla_\theta J(\theta) = \mathbb{E}_{\tau\sim\pi_\theta}[\sum_t \gamma^t \nabla_\theta \log \pi_\theta(a_t\mid s_t)G_t]$
 - **优势函数 $A_t$**：衡量动作比平均水平好多少，由 Critic 提供基线
 - **Actor-Critic 框架**：Actor 选动作，Critic 估计状态价值
   :::
@@ -78,10 +78,10 @@ PPO 全称 **Proximal Policy Optimization**——Policy 是被训练的策略，
 
 实现结构的第六步指出：**同一批经验可以多学几轮**。但原始策略梯度无法做到这一点，限制来自它的更新公式。
 
-策略梯度的目标是在当前策略 $\pi_\theta$ 下最大化期望回报，更新方向由优势函数 $\hat{A}_t$ 引导：
+先看 PPO 实验中一批数据给出的更新方向 $g_{\mathrm{batch}}$。这里的 $\mathbb{E}_t$ 表示对采到的各步等权平均，$\hat{A}_t$ 是优势估计。附录 A.3 从回合起点计算折扣，先把各步乘以 $\gamma^t$ 再求和。两种写法给不同时刻的权重通常不同。
 
 $$
-\nabla_\theta J(\theta)
+g_{\mathrm{batch}}(\theta)
 = \mathbb{E}_t\left[
 \nabla_\theta \log \pi_\theta(a_t\mid s_t)\hat{A}_t
 \right].
@@ -117,7 +117,7 @@ PPO 希望同一批数据更新多轮，但这里有个实际问题：**旧策�
 先看普通采样平均。回到策略梯度公式：
 
 $$
-\nabla_\theta J(\theta)
+g_{\mathrm{batch}}(\theta)
 = \mathbb{E}_t\left[
 \nabla_\theta \log \pi_\theta(a_t\mid s_t)\hat{A}_t
 \right].
@@ -528,18 +528,18 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    A[循环开始<br/>当前策略 pi_theta] --> B[1. 收集 T 步数据]
-    B --> C[2. 用 GAE 计算<br/>优势估计 A_hat_t<br/>目标回报 V_t^targ]
-    C --> D[3. 重复 K 轮<br/>按 mini-batch 更新]
-    D --> E[计算策略比率<br/>r_t = pi_theta / pi_old]
-    E --> F[计算裁剪策略损失<br/>L^CLIP]
-    F --> G[计算价值损失<br/>L^VF]
+    A["循环开始<br/>当前策略 pi_theta"] --> B["1. 收集 T 步数据"]
+    B --> C["2. 用 GAE 计算<br/>优势估计 A_hat_t<br/>目标回报 V_t^targ"]
+    C --> D["3. 重复 K 轮<br/>按 mini-batch 更新"]
+    D --> E["计算策略比率<br/>r_t = pi_theta / pi_old"]
+    E --> F["计算裁剪策略损失<br/>L^CLIP"]
+    F --> G["计算价值损失<br/>L^VF"]
     G --> H["计算策略熵<br/>H[pi_theta]"]
-    H --> I[合成总损失<br/>L = L^CLIP + c1 L^VF - c2 H]
-    I --> J[梯度下降更新参数<br/>theta]
-    J --> K{K 轮完成?}
+    H --> I["合成总损失<br/>L = L^CLIP + c1 L^VF - c2 H"]
+    I --> J["梯度下降更新参数<br/>theta"]
+    J --> K{"K 轮完成?"}
     K -- 否 --> D
-    K -- 是 --> L[进入下一批数据<br/>旧策略记录更新为当前策略]
+    K -- 是 --> L["进入下一批数据<br/>旧策略记录更新为当前策略"]
     L -. 继续训练 .-> A
 ```
 
@@ -702,10 +702,10 @@ $$
 
 ```python {4}
 G = 0
-returns = []
-for reward in reversed(rewards):
-    G = reward + gamma * G
-    returns.insert(0, G)
+returns = [0.0] * len(rewards)
+for t in reversed(range(len(rewards))):
+    G = rewards[t] + gamma * G
+    returns[t] = G
 ```
 
 于是，一个策略的目标函数可以写成：
@@ -721,7 +721,7 @@ $J(\theta)$ 读作"参数 $\theta$ 的策略好不好"。训练目标是最大�
 怎样调整 $\theta$ 让 $J(\theta)$ 变大？先把目标写成对所有可能轨迹的求和：
 
 $$
-J(\theta) = \sum_{\tau} p_\theta(\tau)R(\tau)
+J(\theta) = \sum_{\tau} p_\theta(\tau)R(\tau),\qquad R(\tau)=\sum_{k=0}^{T-1}\gamma^k r_k
 $$
 
 对 $\theta$ 求梯度，利用恒等式 $\nabla_\theta p_\theta(\tau) = p_\theta(\tau)\nabla_\theta \log p_\theta(\tau)$：
@@ -730,16 +730,18 @@ $$
 \nabla_\theta J(\theta) = \mathbb{E}_{\tau\sim\pi_\theta}\left[\nabla_\theta \log p_\theta(\tau)R(\tau)\right]
 $$
 
-展开 $\log p_\theta(\tau)$ 后，对 $\theta$ 求导让环境转移 $P$ 和初始分布 $\rho_0$ 消失，得到 REINFORCE 梯度：
+假设初始分布、环境转移和奖励机制都与 $\theta$ 无关。展开 $\nabla_\theta\log p_\theta(\tau)$ 后，只剩各步的 $\nabla_\theta\log\pi_\theta(a_t\mid s_t)$。给定选动作前的历史，这个梯度的条件期望为零，所以它和过去奖励的乘积在期望中也为零。第 $t$ 步剩下的权重是 $\sum_{k=t}^{T-1}\gamma^k r_k=\gamma^t G_t$。代入得到
 
 $$
-\nabla_\theta J(\theta) = \mathbb{E}_{\tau\sim\pi_\theta}\left[\sum_{t=0}^{T-1}\nabla_\theta \log \pi_\theta(a_t\mid s_t)G_t\right]
+\nabla_\theta J(\theta) = \mathbb{E}_{\tau\sim\pi_\theta}\left[\sum_{t=0}^{T-1}\gamma^t\nabla_\theta \log \pi_\theta(a_t\mid s_t)G_t\right]
 $$
 
-实现时写一个等价的 loss，让自动微分去算：
+假设 `log_probs` 和 `returns` 是同一回合的两个一维浮点张量，`returns[t]` 存放从第 $t$ 步开始折扣的 $G_t$。时间权重从 1 开始，每个新回合都从 $t=0$ 重新计数。训练时先在各回合内求和，再对回合取平均。
 
-```python {1-2}
-policy_loss = -(log_probs * returns).mean()
+```python {1-3}
+steps = torch.arange(len(returns), device=returns.device)
+weights = returns.new_tensor(gamma).pow(steps)
+policy_loss = -(weights * log_probs * returns.detach()).sum()
 policy_loss.backward()
 ```
 
@@ -888,10 +890,10 @@ $$
 \mathbb{E}_{a_t\sim\pi_\theta}\left[\nabla_\theta\log\pi_\theta(a_t\mid s_t)b(s_t)\right] = b(s_t)\nabla_\theta\sum_{a_t}\pi_\theta(a_t\mid s_t) = b(s_t)\nabla_\theta 1 = 0
 $$
 
-这段推导说明：**减去基线不改变梯度方向的期望，只会降低方差。** 于是策略梯度可以写成更常用的 Actor-Critic 形式：
+乘上 $\gamma^t$ 后，基线项的期望仍为零。因此，减去与当前动作无关的基线会保留期望梯度，合适的基线还可以降低方差。取基线为 $V^{\pi_\theta}(s_t)$，对给定状态和动作后的回报取条件期望，就得到真实优势 $A^{\pi_\theta}(s_t,a_t)$。
 
 $$
-\nabla_\theta J(\theta) = \mathbb{E}_t\left[\nabla_\theta \log \pi_\theta(a_t\mid s_t)\hat{A}_t\right]
+\nabla_\theta J(\theta) = \mathbb{E}_{\tau\sim\pi_\theta}\left[\sum_{t=0}^{T-1}\gamma^t\nabla_\theta \log \pi_\theta(a_t\mid s_t)A^{\pi_\theta}(s_t,a_t)\right]
 $$
 
 这就是 **Actor 和 Critic 的分工**：Critic 估计 $V_\theta(s_t)$，把"当前状态的平均水平"告诉 Actor；Actor 只根据优势 $\hat{A}_t$ 调整动作概率。
@@ -916,10 +918,10 @@ $$
 
 #### Actor-Critic 的两个工程痛点
 
-把 A.4 末尾的 Actor-Critic 策略梯度重写一遍：
+实际训练时，用 $\hat{A}_t$ 估计优势，并沿用正文中对一批样本按步等权平均的写法，得到更新方向
 
 $$
-\nabla_\theta J(\theta) = \mathbb{E}_t\left[\nabla_\theta \log \pi_\theta(a_t\mid s_t)\hat{A}_t\right]
+g_{\mathrm{batch}}(\theta) = \mathbb{E}_t\left[\nabla_\theta \log \pi_\theta(a_t\mid s_t)\hat{A}_t\right]
 $$
 
 公式能跑，但有两个工程痛点。
@@ -975,8 +977,8 @@ PPO-Clip 牺牲了 TRPO 的理论精确性，换来了工程上的可行性。�
 
 ```mermaid
 flowchart LR
-    A["目标函数<br/>J(θ) = E[Σγ^t r_t]"] --> B["策略梯度定理<br/>∇J = E[∇log π · G_t]"]
-    B --> C["REINFORCE<br/>MC 采样 + log π · G_t"]
+    A["目标函数<br/>J(θ) = E[Σγ^t r_t]"] --> B["策略梯度定理<br/>∇J = E[Σ γ^t ∇log π · G_t]"]
+    B --> C["REINFORCE<br/>MC 采样 + γ^t log π · G_t"]
     C --> D["Actor-Critic<br/>减基线，用 Â_t"]
     D --> E["重要性采样<br/>L_IS = E[r_t · A_t]"]
     E --> F["TRPO<br/>KL 约束 + 二阶更新"]

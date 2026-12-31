@@ -8,7 +8,7 @@ title: 8.3 Advantage Estimation and Reward Modeling
 
 **Core content**
 
-- Two ends of advantage estimation: TD uses one-step information (low variance, biased); MC uses the full trajectory (unbiased, high variance)
+- One-step TD estimates the remaining return from the next state with the critic. MC uses a complete sampled return. Both subtract the current state value as a baseline.
 - GAE: a parameter $\lambda$ that interpolates between TD and MC via exponential weighting
 - Reward Model: turns pairwise human preferences into a scalar reward via the Bradley-Terry model
 - Two new challenges in LLM alignment: sparse reward (one score for 500 generated tokens) and four models running at once
@@ -61,25 +61,25 @@ Set $\gamma = 1$ and substitute the table row by row:
 | 3   | $0 + 0.8 - 0.5$             | $0.3$      |
 | 4   | $1 + 0 - 0.8$               | $0.2$      |
 
-At the last step $V(s_5) = 0$ (episode ended). The TD advantage is exactly this $\delta_t$ column. Its variance is low — only one step of randomness is involved — but it is biased: if the critic's $V$ is inaccurate, the error flows directly into $\delta_t$ through $\gamma V(s_{t+1})$.
+At the last step $V(s_5)=0$ because the episode has ended. One-step TD typically has lower variance because it samples just one transition. Using $\gamma V(s_{t+1})$ to estimate the remaining return is called bootstrapping. Systematic errors in that estimate can bias the advantage.
 
-We can identify the bias term explicitly. Write the critic estimate as
+We can isolate the contribution of the critic’s estimation errors. Write the critic estimate as
 
 $$
-V(s_t)=V^*(s_t)+b_t,
+V(s_t)=V^\pi(s_t)+b_t,
 $$
 
-where $V^*$ is the true value and $b_t$ is the critic's error. Substituting this expression into the TD error gives
+where $V^\pi$ is the true state value under the current policy and $b_t$ is the critic's error. Substituting this expression into the TD error gives
 
 $$
 \delta_t
 =
-\underbrace{r_t+\gamma V^*(s_{t+1})-V^*(s_t)}_{\text{true TD error}}
+\underbrace{r_t+\gamma V^\pi(s_{t+1})-V^\pi(s_t)}_{\text{true TD error}}
 +
-\underbrace{\gamma b_{t+1}-b_t}_{\text{critic bias}}.
+\underbrace{\gamma b_{t+1}-b_t}_{\text{value estimation error}}.
 $$
 
-If $\gamma=1$ and the critic makes nearly the same additive error in neighboring states, the two errors cancel. When the critic's error changes across states, however, that difference enters every TD estimate.
+When $\gamma=1$, equal errors in consecutive states cancel. If the errors differ, their difference enters the one-step estimate.
 
 ### MC estimator: full-trajectory return
 
@@ -107,7 +107,7 @@ Then subtract $V(s_t)$:
 | 3   | $1.0$ | $0.5$    | $0.5$                            |
 | 4   | $1.0$ | $0.8$    | $0.2$                            |
 
-MC does not depend on the critic — with enough samples, the estimate is unbiased in expectation. But $G_t$ contains all randomness from $t$ to the end, so its variance is large; and we must wait until the episode ends, which in LLM settings can mean thousands of steps.
+For a complete on-policy episode, the conditional expectation of $G_t$ given $s_t,a_t$ is $Q^\pi(s_t,a_t)$. The return uses no critic estimates of future rewards. The advantage still subtracts the baseline $V(s_t)$, so an inaccurate baseline can shift the expected advantage away from its true value. The full return includes randomness from every remaining step and typically has higher variance.
 
 For a numerical picture of that variance, suppose the same $s_0$ leads to a terminal reward of $+1$ half the time and $-1$ half the time. With $V(s_0)=0.1$, the two sampled MC advantages are $+0.9$ and $-1.1$. They differ by 2.0 even though the starting state and action are the same. TD trades this trajectory-level noise for dependence on the critic.
 
@@ -211,15 +211,25 @@ $$
 
 The corresponding weights are approximately $1.00$, $0.95$, $0.90$, $0.86$, and $0.81$. The final TD error therefore still contributes to the first action, but its influence decreases with distance.
 
-As $\lambda$ grows, the advantage at early steps climbs from $0.1$ toward $0.9$ — **credit propagates from the final step back to every step**, at the cost of rising variance (more distant $\delta$ randomness is included). The PPO default is typically $\lambda = 0.95$, leaning toward MC: a small bias in exchange for a substantial variance reduction.
+**How much does one critic error affect the first step?** Keep $\gamma=1$ and change only $V(s_1)$ from $0.2$ to $0.3$. This increases $\delta_0$ by $0.1$ and decreases $\delta_1$ by $0.1$. The resulting change in the first advantage is
 
-| $\lambda$ | Roughly equals | Bias   | Variance   | When it tends to work               |
-| --------- | -------------- | ------ | ---------- | ----------------------------------- |
-| 0.0       | pure TD        | high   | low        | critic is weak, reward is noisy     |
-| 0.9       | TD-leaning     | medium | medium-low | general-purpose                     |
-| 0.95      | balanced       | lower  | medium     | **common PPO default**              |
-| 0.99      | MC-leaning     | low    | higher     | critic is accurate, fine evaluation |
-| 1.0       | pure MC        | lowest | high       | short episodes, plenty of data      |
+$$
+\Delta \hat A_0 = 0.1 - \lambda \times 0.1 = 0.1(1-\lambda).
+$$
+
+| $\lambda$ | Change in $\hat A_0$ | Practical interpretation                                                                                                      |
+| --------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| 0         | $+0.100$             | One-step TD uses the full next-state estimate. Consider it when the critic is accurate and sampled returns are noisy.         |
+| 0.9       | $+0.010$             | Distant TD errors decay faster than at $0.95$.                                                                                |
+| 0.95      | $+0.005$             | A common starting point for PPO. Compare it with nearby values.                                                               |
+| 0.99      | $+0.001$             | More weight goes to sampled returns. Try this to reduce sensitivity to bootstrapping errors if higher variance is acceptable. |
+| 1         | $0$                  | When the episode ends naturally, intermediate value estimates cancel, leaving $G_0-V(s_0)$.                                   |
+
+For general $\gamma$, increasing only $V(s_1)$ by $\varepsilon$ adds $\gamma\varepsilon$ to $\delta_0$ and subtracts $\varepsilon$ from $\delta_1$. The weight on $\delta_1$ is $\gamma\lambda$, so the net change in $\hat A_0$ is $\gamma(1-\lambda)\varepsilon$.
+
+Increasing $\lambda$ often reduces bias from bootstrapping but can propagate more sampling noise to earlier steps. A single trajectory illustrates the weights. Compare multiple trajectories to assess the tradeoff. See [Section 3 of the GAE paper](https://arxiv.org/pdf/1506.02438#page=5).
+
+This example ends at a true terminal state. If a time limit cuts an episode short, keep the value of the final observation. With a reward of 1, $\gamma=0.9$, and a next value of 4, the one-step target is $1+0.9\times4=4.6$. For a true terminal state it is 1. Both boundaries stop the advantage recursion. See the [implementation for batches](../appendix_code_cheatsheet/ppo-gae).
 
 ```python
 # ==========================================
@@ -229,7 +239,7 @@ import numpy as np
 
 def compute_gae(rewards, values, dones, gamma=0.99, lam=0.95):
     """
-    Compute GAE advantages.
+    Compute GAE for complete episodes ending in a true terminal state.
 
     Args:
         rewards: list/array of r_t
@@ -242,7 +252,7 @@ def compute_gae(rewards, values, dones, gamma=0.99, lam=0.95):
         advantages: A_hat_t
         returns: targets for critic training, i.e., advantages + values
     """
-    advantages = []
+    advantages = [0.0] * len(rewards)
     gae = 0.0
 
     for t in reversed(range(len(rewards))):
@@ -251,7 +261,7 @@ def compute_gae(rewards, values, dones, gamma=0.99, lam=0.95):
 
         delta = rewards[t] + gamma * next_value * nonterminal - values[t]
         gae = delta + gamma * lam * nonterminal * gae
-        advantages.insert(0, gae)
+        advantages[t] = gae
 
     advantages = np.array(advantages, dtype=np.float32)
     returns = advantages + np.array(values[: len(rewards)], dtype=np.float32)
@@ -267,14 +277,14 @@ print("advantages:", advantages)
 print("returns:", returns)
 ```
 
-With the default arguments, the program prints approximately
+The code uses $\gamma=0.99$ and $\lambda=0.95$ by default. The earlier hand calculation used $\gamma=1$. The following results are rounded to four decimal places.
 
 ```text
-advantages: [0.6203 0.4951 0.4159 0.3222 0.2   ]
-returns:    [0.7203 0.6951 0.7159 0.8222 1.0   ]
+advantages: [0.7611 0.7051 0.6465 0.4801 0.2000]
+returns:    [0.8611 0.9051 0.9465 0.9801 1.0000]
 ```
 
-The first step receives a larger advantage than the terminal step because several later TD errors contribute to it. If $\lambda$ were set to zero, the result would reduce to the one-step TD column $[0.1,0.1,0.2,0.3,0.2]$.
+The last advantage is $1-0.8=0.2$. Four later TD errors also contribute to the first advantage, giving $\hat A_0\approx 0.7611$. Keeping $\gamma=0.99$ and setting only $\lambda$ to zero yields the one-step TD estimates $[0.098,0.097,0.195,0.292,0.200]$. Adding $V(s_t)$ back to each advantage gives the regression targets for the critic.
 
 ## Reward Models
 

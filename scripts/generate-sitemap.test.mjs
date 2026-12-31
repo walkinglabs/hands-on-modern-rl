@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { scanMarkdownFiles } from './generate-sitemap.mjs'
+import { scanMarkdownFiles, toPageUrl } from './generate-sitemap.mjs'
 
 test('excludes archived and sitemap-disabled Markdown pages', (t) => {
   const docsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sitemap-test-'))
@@ -23,4 +23,19 @@ test('excludes archived and sitemap-disabled Markdown pages', (t) => {
   )
 
   assert.deepEqual(scanMarkdownFiles(docsDir), ['guide/index.md'])
+})
+
+test('only directory indexes keep the trailing slash on GitHub Pages', () => {
+  const root = toPageUrl('index.md')
+  assert.ok(root.endsWith('/'))
+  for (const [file, route] of [
+    ['en/index.md', 'en/'],
+    ['guide/deep/index.md', 'guide/deep/'],
+    ['preface/introduction.md', 'preface/introduction'],
+    ['en/chapter10_ppo/ppo-math.md', 'en/chapter10_ppo/ppo-math'],
+    ['guide\\topic.md', 'guide/topic'],
+    ['guide/myindex.md', 'guide/myindex']
+  ]) {
+    assert.equal(toPageUrl(file), root + route, file)
+  }
 })

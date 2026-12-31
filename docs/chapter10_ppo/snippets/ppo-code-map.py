@@ -45,7 +45,8 @@ class ActorCritic(nn.Module):
 # [C] 采样一批 on-policy 数据：这些数据来自"当前策略"
 def collect_rollout(env, model, steps=2048, device="cpu"):
     obs, _ = env.reset()
-    batch = {k: [] for k in ["states", "actions", "rewards", "dones", "old_logprobs", "values"]}
+    keys = ["states", "actions", "rewards", "dones", "old_logprobs", "values", "next_values"]
+    batch = {k: [] for k in keys}
 
     for _ in range(steps):
         obs_tensor = torch.as_tensor(obs, dtype=torch.float32, device=device)
@@ -54,6 +55,11 @@ def collect_rollout(env, model, steps=2048, device="cpu"):
 
         next_obs, reward, terminated, truncated, _ = env.step(action.item())
         done = terminated or truncated
+        # 真正终止时没有未来奖励。时间截断或批次结束时，仍要使用重置前的 V(s')。
+        with torch.no_grad():
+            next_state = torch.as_tensor(next_obs, dtype=torch.float32, device=device)
+            next_value = 0.0 if terminated else model(next_state)[1].item()
+        batch["next_values"].append(next_value)
 
         batch["states"].append(obs)
         batch["actions"].append(action.item())
@@ -68,27 +74,27 @@ def collect_rollout(env, model, steps=2048, device="cpu"):
         "states": torch.as_tensor(np.array(batch["states"]), dtype=torch.float32, device=device),
         "actions": torch.as_tensor(batch["actions"], dtype=torch.long, device=device),
         "rewards": torch.as_tensor(batch["rewards"], dtype=torch.float32, device=device),
-        "dones": torch.as_tensor(batch["dones"], dtype=torch.float32, device=device),
+        "dones": torch.as_tensor(batch["dones"], dtype=torch.bool, device=device),
+        "next_values": torch.as_tensor(batch["next_values"], dtype=torch.float32, device=device),
         "old_logprobs": torch.as_tensor(batch["old_logprobs"], dtype=torch.float32, device=device),
         "values": torch.as_tensor(batch["values"], dtype=torch.float32, device=device),
     }
 
 
 # [D] 计算优势：GAE（Generalized Advantage Estimation）
-def compute_gae(rewards, values, dones, gamma=0.99, lam=0.95):
+def compute_gae(rewards, values, next_values, dones, gamma=0.99, lam=0.95):
     advantages = torch.zeros_like(rewards)
     last_advantage = 0.0
-    next_value = 0.0
+    # dones 同时包括终止和截断，阻止优势跨越环境重置边界。
 
     for t in reversed(range(len(rewards))):
-        mask = 1.0 - dones[t]
-        delta = rewards[t] + gamma * next_value * mask - values[t]
+        mask = ~dones[t].bool()
+        delta = rewards[t] + gamma * next_values[t] - values[t]
         last_advantage = delta + gamma * lam * mask * last_advantage
         advantages[t] = last_advantage
-        next_value = values[t]
 
     returns = advantages + values
-    advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
+    advantages = (advantages - advantages.mean()) / (advantages.std(unbiased=False) + 1e-8)
     return advantages, returns
 
 
@@ -145,5 +151,7 @@ optimizer = torch.optim.Adam(model.parameters(), lr=3e-4)
 
 for update in range(100):
     batch = collect_rollout(env, model, steps=2048, device=device)
-    advantages, returns = compute_gae(batch["rewards"], batch["values"], batch["dones"])
+    advantages, returns = compute_gae(
+        batch["rewards"], batch["values"], batch["next_values"], batch["dones"]
+    )
     ppo_update(model, optimizer, batch, advantages, returns)

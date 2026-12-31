@@ -283,13 +283,13 @@ In fact, the concept of "advantage" can be traced back to the TD error in Tempor
 ```python
 def compute_gae(transitions, gamma=0.99, lam=0.95):
     gae = 0
-    raw_advantages = []
+    raw_advantages = [0.0] * len(transitions)
     for step in reversed(range(len(transitions))):
         t = transitions[step]
         episode_end = t["terminated"] or t["truncated"]
         delta = t["reward"] + gamma * t["next_value"] - t["value"]
         gae = delta + gamma * lam * (1.0 - float(episode_end)) * gae
-        raw_advantages.insert(0, gae)
+        raw_advantages[step] = gae
 
     raw_advantages = torch.tensor(raw_advantages, dtype=torch.float32)
     values = torch.tensor([t["value"] for t in transitions])

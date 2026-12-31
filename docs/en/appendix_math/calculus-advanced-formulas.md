@@ -12,13 +12,13 @@ On the previous pages, we derived the single-sample form of the policy gradient,
 
 ## Policy Gradient Theorem
 
-We have already seen the single-sample form:
+Start with the contribution at step $t$. The return $G_t$ discounts from this step, while the objective $J=\mathbb E[G_0]$ discounts from the start of the episode.
 
 $$
-\nabla_\theta J(\theta) \approx G_t\nabla_\theta\log\pi_\theta(a_t\mid s_t).
+\widehat g_t=\gamma^t G_t\nabla_\theta\log\pi_\theta(a_t\mid s_t).
 $$
 
-The complete policy gradient theorem is written as
+Include time in the state and let $T$ be the horizon, with a zero-reward absorbing state after early termination. Grouping the terms of the preceding derivation by state gives
 
 $$
 \nabla_\theta J(\theta)
@@ -27,7 +27,7 @@ $$
 
 Each symbol means:
 
-- $d^\pi(s)$ is the frequency with which state $s$ is visited under policy $\pi$. You can read it as "how much time the policy spends in state $s$ when it runs".
+- $d^\pi(s)=\sum_{t=0}^{T-1}\gamma^t\Pr_\pi(s_t=s)$ is the discounted visitation weight. Its total is $Z=\sum_{t=0}^{T-1}\gamma^t$, so the probability distribution is $\mu^\pi(s)=d^\pi(s)/Z$.
 - $q_\pi(s,a)$ is the action-value function. It represents the average future return after taking action $a$ in state $s$.
 - $\nabla_\theta\pi_\theta(a\mid s)$ describes how the probability of choosing action $a$ changes when the parameter $\theta$ changes.
 
@@ -42,23 +42,22 @@ we have
 
 $$
 \nabla_\theta J(\theta)
-=\mathbb{E}_{s\sim d^\pi,a\sim\pi}
+=Z\,\mathbb{E}_{s\sim\mu^\pi,a\sim\pi}
 \left[q_\pi(s,a)\nabla_\theta\log\pi_\theta(a\mid s)\right].
 $$
 
 If the sampled return $G_t$ is used to estimate $q_\pi(s_t,a_t)$, we get REINFORCE:
 
 $$
-\nabla_\theta J(\theta)
-\approx
-G_t\nabla_\theta\log\pi_\theta(a_t\mid s_t).
+\nabla_\theta J(\theta)\approx
+\sum_{t=0}^{T-1}\gamma^t G_t\nabla_\theta\log\pi_\theta(a_t\mid s_t).
 $$
 
 If the action value is replaced by an advantage function, we get a more stable form:
 
 $$
 \nabla_\theta J(\theta)
-=\mathbb{E}
+=Z\,\mathbb{E}_{s\sim\mu^\pi,a\sim\pi}
 \left[A_\pi(s,a)\nabla_\theta\log\pi_\theta(a\mid s)\right].
 $$
 
@@ -188,13 +187,13 @@ For example, if the rewards are $[2,4,10]$, the mean is $5.33$. The third answer
 
 This page summarized all core formulas in module D.3:
 
-| Formula                 | Core expression                                                        | Use                                               |
-| ----------------------- | ---------------------------------------------------------------------- | ------------------------------------------------- |
-| Policy gradient theorem | $\nabla_\theta J=\mathbb{E}[\nabla\log\pi\cdot Q^\pi]$                 | Theoretical foundation of policy optimization     |
-| DQN loss                | $L=\frac{1}{2}(Q_\theta-y_t)^2$                                        | Training objective for value functions            |
-| GAE                     | $\hat{A}^{GAE}_t=\sum_l(\gamma\lambda)^l\delta_{t+l}$                  | Advantage estimate with bias-variance tradeoff    |
-| PPO clipping            | $\min(r_t\hat{A}_t,\mathrm{clip}(r_t,1-\epsilon,1+\epsilon)\hat{A}_t)$ | Limits policy update size                         |
-| GRPO group advantage    | $\hat{A}_i=(r_i-\mu)/(\sigma+\epsilon)$                                | Within-group relative comparison without a Critic |
+| Formula                 | Core expression                                                         | Use                                               |
+| ----------------------- | ----------------------------------------------------------------------- | ------------------------------------------------- |
+| Policy gradient theorem | $\nabla_\theta J=Z\,\mathbb{E}_{\mu^\pi,\pi}[\nabla\log\pi\cdot Q^\pi]$ | Theoretical foundation of policy optimization     |
+| DQN loss                | $L=\frac{1}{2}(Q_\theta-y_t)^2$                                         | Training objective for value functions            |
+| GAE                     | $\hat{A}^{GAE}_t=\sum_l(\gamma\lambda)^l\delta_{t+l}$                   | Advantage estimate with bias-variance tradeoff    |
+| PPO clipping            | $\min(r_t\hat{A}_t,\mathrm{clip}(r_t,1-\epsilon,1+\epsilon)\hat{A}_t)$  | Limits policy update size                         |
+| GRPO group advantage    | $\hat{A}_i=(r_i-\mu)/(\sigma+\epsilon)$                                 | Within-group relative comparison without a Critic |
 
 When you encounter an unfamiliar symbol, return to this page for reference. The next page uses exercises to check your understanding of these formulas.
 
