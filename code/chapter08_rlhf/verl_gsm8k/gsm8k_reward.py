@@ -4,6 +4,9 @@ from typing import Any
 REWARD_NAME = "gsm8k"
 REWARD_TYPE = "sequential"
 
+# A number with optional thousands commas and decimals, such as 1,200.50.
+NUMBER = r"-?(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)?"
+
 
 def extract_answer(response: str) -> str | None:
     """Extract the final answer from the model output."""
@@ -17,7 +20,7 @@ def extract_answer(response: str) -> str | None:
 
     lines = response.strip().split("\n")
     for line in reversed(lines):
-        numbers = re.findall(r"-?\d+\.?\d*", line)
+        numbers = re.findall(NUMBER, line)
         if numbers:
             return numbers[-1]
 
@@ -37,15 +40,19 @@ def check_answer(predicted: str | None, ground_truth: str) -> float:
         return 1.0 if predicted.strip() == ground_truth.strip() else 0.0
 
 
-def compute_score(reward_input: dict[str, Any], **kwargs) -> dict[str, float]:
-    """veRL custom reward entry point."""
-    response = reward_input["response"]
-    ground_truth = reward_input["ground_truth"]
-
-    predicted = extract_answer(response)
+def compute_score(
+    data_source: str,
+    solution_str: str,
+    ground_truth: str,
+    extra_info: dict[str, Any] | None = None,
+    **kwargs,
+) -> dict[str, float]:
+    """veRL custom reward entry point. veRL trains on the "score" value."""
+    predicted = extract_answer(solution_str)
     accuracy = check_answer(predicted, ground_truth)
 
     return {
+        "score": accuracy,
         "overall": accuracy,
         "accuracy": accuracy,
         "format": 1.0 if predicted is not None else 0.0,
