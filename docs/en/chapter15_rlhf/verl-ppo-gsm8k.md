@@ -176,6 +176,9 @@ from typing import Any
 REWARD_NAME = "gsm8k"
 REWARD_TYPE = "sequential"
 
+# A number with optional thousands commas and decimals, such as 1,200.50.
+NUMBER = r"-?(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)?"
+
 
 def extract_answer(response: str) -> str | None:
     """Extract the final answer from the model output.
@@ -195,7 +198,7 @@ def extract_answer(response: str) -> str | None:
     # Fallback: pick the last number in the last line
     lines = response.strip().split("\n")
     for line in reversed(lines):
-        nums = re.findall(r"-?\d+\.?\d*", line)
+        nums = re.findall(NUMBER, line)
         if nums:
             return nums[-1]
 
@@ -215,15 +218,19 @@ def check_answer(predicted: str | None, ground_truth: str) -> float:
         return 1.0 if predicted.strip() == ground_truth.strip() else 0.0
 
 
-def compute_score(reward_input: dict[str, Any], **kwargs) -> dict[str, float]:
-    """Main reward function. veRL will pass reward_input automatically."""
-    response = reward_input["response"]
-    ground_truth = reward_input["ground_truth"]
-
-    predicted = extract_answer(response)
+def compute_score(
+    data_source: str,
+    solution_str: str,
+    ground_truth: str,
+    extra_info: dict[str, Any] | None = None,
+    **kwargs,
+) -> dict[str, float]:
+    """Main reward function. veRL passes these arguments by name."""
+    predicted = extract_answer(solution_str)
     accuracy = check_answer(predicted, ground_truth)
 
     return {
+        "score": accuracy,
         "overall": accuracy,
         "accuracy": accuracy,
         "format": 1.0 if predicted is not None else 0.0,
@@ -234,7 +241,7 @@ Key design points of this reward function:
 
 - **`extract_answer`**: extracts the final answer from the model output. It supports `\boxed{}` (common in math reasoning), an `<answer>` tag format (useful when your prompt template asks for it), and a final fallback of taking the last number from the last line.
 - **`check_answer`**: numeric comparison. For example, `1,000` and `1000` are treated as the same; `42` and `42.0` are also treated as the same.
-- **`compute_score`**: returns `overall` (the total reward used by PPO) and two auxiliary metrics (`accuracy` and `format`) that will be logged.
+- **`compute_score`**: returns `score` (the key veRL reads as the PPO reward). `overall`, `accuracy`, and `format` are auxiliary metrics that will be logged.
 
 Why no Reward Model? Because GSM8K answers are **objectively verifiable**: correct is 1.0; incorrect is 0.0. The signal is sparse (an entire response yields a single 0/1), but it is precise, noise-free, and hard to game. This is exactly the core idea behind RLVR, which we will revisit in Section 15.3.
 
@@ -607,6 +614,9 @@ from typing import Any
 REWARD_NAME = "gsm8k_advanced"
 REWARD_TYPE = "sequential"
 
+# A number with optional thousands commas and decimals, such as 1,200.50.
+NUMBER = r"-?(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)?"
+
 
 def format_reward(response: str) -> float:
     """Check whether the response follows a reasonable reasoning format.
@@ -640,30 +650,35 @@ def accuracy_reward(response: str, ground_truth: str) -> float:
         predicted = answer_match.group(1).strip()
     else:
         # Fallback: take the last number
-        nums = re.findall(r"-?\d+\.?\d*", response)
+        nums = re.findall(NUMBER, response)
         predicted = nums[-1] if nums else None
 
     if predicted is None:
         return 0.0
 
     try:
-        pred_val = float(predicted.replace(",", ""))
+        pred_val = float(predicted.replace(",", "").lstrip("$"))
         gt_val = float(ground_truth.replace(",", ""))
         return 1.0 if abs(pred_val - gt_val) < 1e-6 else 0.0
     except (ValueError, TypeError):
         return 1.0 if predicted.strip() == ground_truth.strip() else 0.0
 
 
-def compute_score(reward_input: dict[str, Any], **kwargs) -> dict[str, float]:
+def compute_score(
+    data_source: str,
+    solution_str: str,
+    ground_truth: str,
+    extra_info: dict[str, Any] | None = None,
+    **kwargs,
+) -> dict[str, float]:
     """Advanced reward: 75% accuracy and 25% format."""
-    response = reward_input["response"]
-    ground_truth = reward_input["ground_truth"]
-
-    acc = accuracy_reward(response, ground_truth)
-    fmt = format_reward(response)
+    acc = accuracy_reward(solution_str, ground_truth)
+    fmt = format_reward(solution_str)
+    overall = 0.75 * acc + 0.25 * fmt
 
     return {
-        "overall": 0.75 * acc + 0.25 * fmt,
+        "score": overall,
+        "overall": overall,
         "accuracy": acc,
         "format": fmt,
     }

@@ -174,6 +174,9 @@ from typing import Any
 REWARD_NAME = "gsm8k"
 REWARD_TYPE = "sequential"
 
+# A number with optional thousands commas and decimals, such as 1,200.50.
+NUMBER = r"-?(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)?"
+
 
 def extract_answer(response: str) -> str | None:
     """从模型输出中提取最终答案。
@@ -193,7 +196,7 @@ def extract_answer(response: str) -> str | None:
     # 最后取最后一行数字
     lines = response.strip().split("\n")
     for line in reversed(lines):
-        nums = re.findall(r"-?\d+\.?\d*", line)
+        nums = re.findall(NUMBER, line)
         if nums:
             return nums[-1]
 
@@ -213,15 +216,19 @@ def check_answer(predicted: str | None, ground_truth: str) -> float:
         return 1.0 if predicted.strip() == ground_truth.strip() else 0.0
 
 
-def compute_score(reward_input: dict[str, Any], **kwargs) -> dict[str, float]:
-    """主 reward 函数。veRL 会自动传入 reward_input 字典。"""
-    response = reward_input["response"]
-    ground_truth = reward_input["ground_truth"]
-
-    predicted = extract_answer(response)
+def compute_score(
+    data_source: str,
+    solution_str: str,
+    ground_truth: str,
+    extra_info: dict[str, Any] | None = None,
+    **kwargs,
+) -> dict[str, float]:
+    """主 reward 函数。veRL 会按参数名传入这些参数。"""
+    predicted = extract_answer(solution_str)
     accuracy = check_answer(predicted, ground_truth)
 
     return {
+        "score": accuracy,
         "overall": accuracy,
         "accuracy": accuracy,
         "format": 1.0 if predicted is not None else 0.0,
@@ -232,7 +239,7 @@ def compute_score(reward_input: dict[str, Any], **kwargs) -> dict[str, float]:
 
 - **`extract_answer`**：从模型输出中提取最终答案。支持 `\\boxed{}` 格式（数学推理常用）、`<answer>` 标签格式（prompt 模板引导），以及最后兜底的"取最后一行数字"。
 - **`check_answer`**：数值比较。`1,000` 和 `1000` 会被视为相同，`42` 和 `42.0` 也相同。
-- **`compute_score`**：返回 `overall`（PPO 使用的总奖励）和两个辅助指标（`accuracy` 和 `format`），后者会记录到训练日志。
+- **`compute_score`**：返回 `score`（veRL 读取这个键作为 PPO 的奖励），`overall`、`accuracy` 和 `format` 是辅助指标，会记录到训练日志。
 
 GSM8K 有可核对的标准答案，因此本实验不需要单独训练奖励模型：验证器答对给 1.0，答错给 0.0。这个信号较稀疏，并且仍取决于答案提取与等价判断是否完整；相关边界见 15.3 节的 RLVR 验证器。
 
@@ -607,6 +614,9 @@ from typing import Any
 REWARD_NAME = "gsm8k_advanced"
 REWARD_TYPE = "sequential"
 
+# A number with optional thousands commas and decimals, such as 1,200.50.
+NUMBER = r"-?(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)?"
+
 
 def format_reward(response: str) -> float:
     """检查回答是否包含规范的推理过程。
@@ -640,30 +650,35 @@ def accuracy_reward(response: str, ground_truth: str) -> float:
         predicted = answer_match.group(1).strip()
     else:
         # 兜底：取最后一个数字
-        nums = re.findall(r"-?\d+\.?\d*", response)
+        nums = re.findall(NUMBER, response)
         predicted = nums[-1] if nums else None
 
     if predicted is None:
         return 0.0
 
     try:
-        pred_val = float(predicted.replace(",", ""))
+        pred_val = float(predicted.replace(",", "").lstrip("$"))
         gt_val = float(ground_truth.replace(",", ""))
         return 1.0 if abs(pred_val - gt_val) < 1e-6 else 0.0
     except (ValueError, TypeError):
         return 1.0 if predicted.strip() == ground_truth.strip() else 0.0
 
 
-def compute_score(reward_input: dict[str, Any], **kwargs) -> dict[str, float]:
+def compute_score(
+    data_source: str,
+    solution_str: str,
+    ground_truth: str,
+    extra_info: dict[str, Any] | None = None,
+    **kwargs,
+) -> dict[str, float]:
     """进阶 reward：accuracy 占 75%，format 占 25%。"""
-    response = reward_input["response"]
-    ground_truth = reward_input["ground_truth"]
-
-    acc = accuracy_reward(response, ground_truth)
-    fmt = format_reward(response)
+    acc = accuracy_reward(solution_str, ground_truth)
+    fmt = format_reward(solution_str)
+    overall = 0.75 * acc + 0.25 * fmt
 
     return {
-        "overall": 0.75 * acc + 0.25 * fmt,
+        "score": overall,
+        "overall": overall,
         "accuracy": acc,
         "format": fmt,
     }
